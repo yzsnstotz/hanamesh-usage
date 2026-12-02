@@ -587,7 +587,7 @@ const usagePageStyles=`
 .hm-usage-table{overflow:auto}.hm-usage-page table{border-collapse:collapse;width:100%;font-size:13px}.hm-usage-page th{text-align:left;color:var(--dsw-alias-label-tertiary,CanvasText);font-weight:500;background:var(--dsw-alias-bg-layer-1,Canvas)}.hm-usage-page th,.hm-usage-page td{padding:10px 12px;border-bottom:1px solid var(--dsw-alias-border-l1,#8993a5);overflow-wrap:anywhere}.hm-usage-status-sent,.hm-usage-status-duplicate{color:var(--dsw-alias-state-success-primary,#16a34a)}
 .hm-usage-page .hm-usage-link{border:0;background:transparent;padding:0 2px;color:var(--dsw-alias-brand-primary,#0891b2)}
 .hm-usage-empty{padding:28px 12px;text-align:center;display:grid;justify-items:center;gap:6px}.hm-usage-page details summary{cursor:pointer}.hm-usage-page details[open] summary{margin-bottom:10px}
-@media(max-width:640px){.hm-usage-card{padding:14px}.hm-usage-toolbar input{width:100%}.hm-usage-page th,.hm-usage-page td{padding:8px 6px}}`;
+@media(max-width:640px){.hm-usage-card{padding:14px}.hm-usage-toolbar input{width:100%}.hm-usage-page table{min-width:560px}.hm-usage-page th,.hm-usage-page td{padding:8px 6px}}`;
 
 /** HanaMesh page tab (Core passes its owner props) and DSH Settings section share the same authoritative records. */
 export function UsagePanel({requestConsent}:UsageTabOwner={}) {
