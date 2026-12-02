@@ -51,7 +51,7 @@ for(const p of sources){
    assert.match(s,/getServerOrigin/);assert.match(s,/new URL\(/);
  }else if(p==='src/client/index.ts'){
    const calls=[...s.matchAll(/\bfetch\s*\(([^,]+),/g)].map(match=>match[1]);
-   assert.deepEqual(calls,['path','path',"'api/hanamesh/usage/panel/view'","'api/hanamesh/usage/panel/view'"],`client only uses its own authenticated view and resend bridge ${p}`);
+   assert.deepEqual(calls,['path','path'],`client fetch calls go through its own authenticated bridge ${p}`);
    assert.doesNotMatch(s,/verificationPath|UsageVerificationPanel|fetchUsageVerification/);
    const local=[...s.matchAll(/\bawait usageFetch\(([^,]+),/g)].map(match=>match[1]);
    assert.deepEqual(local,["'api/hanamesh/usage/events/resend'","'api/hanamesh/usage/panel'","'api/hanamesh/usage/panel'","'api/hanamesh/usage/panel/remote'"],`normal calls stay on their own authenticated routes ${p}`);

@@ -4,7 +4,7 @@ import {deliveryFixture,json} from './fixtures/signed-delivery.mjs';
 import {core} from './fixtures/helpers.mjs';
 import {fixtureHost} from './fixtures/host.mjs';
 import {deferred} from './fixtures/local-lifecycle.mjs';
-import {renderUsagePanel,projectUsagePanel} from '../lib/host/panel.js';
+import {projectUsagePanel} from '../lib/host/panel.js';
 
 test('S06-P01 ordinary documented failure retry preserves event bytes and refreshes HTTP nonce',async t=>{
   const f=deliveryFixture(t,(_request,n)=>n===1?json({error:{code:'USAGE_EVENT_HOOK_FAILED',message:'The host rejected the accepted usage events.'}},503):json({accepted:1,duplicates:0,rejected:[],durability:'committed'}));
@@ -38,9 +38,10 @@ test('S06-P01b legal committed ingestion has a visible receipt and independently
   await f.record(f.input('legal')); assert.equal(await f.reporter.runOnce(),'uploaded');
   assert.equal(f.reporter.health().sent,1); assert.equal(f.reporter.health().lastError,null);
   const health={consent:'granted',core:'present',deviceId:f.service.getDeviceId(),outbox:f.reporter.health(),failures:{}};
-  const panel=projectUsagePanel(health,f.store.query().events,f.service,{identity:false,receiver:false});
+  const panel=projectUsagePanel(health,f.store.query().events,f.service);
   assert.equal(panel.events[0].signature.state,'success');
-  assert.match(renderUsagePanel(panel),/fixture\.app/);
+  assert.equal(panel.events[0].upload.state,'sent');
+  assert.equal(panel.events[0].hanaRef,'fixture.app');
 });
 
 test('S06-P02 HTTP pending-host-commit is not a durable upload receipt',async t=>{
@@ -162,12 +163,12 @@ test('S06-P11 mounted consent callback stops new collection and keeps original c
   }finally{await h.close();}
 });
 
-test('S06-P12 visible Usage panel shows unconfirmed withdrawal and bounded cause',async t=>{
+test('S06-P12 Usage panel projection exposes unconfirmed withdrawal and bounded cause',async t=>{
   const f=deliveryFixture(t,()=>json({error:{code:'USAGE_STORAGE_UNAVAILABLE',message:'Usage storage is unavailable.',durability:'unconfirmed'}},503));
   await f.record(f.input('panel-withdraw')); f.setConsent('withheld'); await f.reporter.withdraw('2026-10-15T00:00:01.000Z');
   const health={consent:'withheld',core:'present',deviceId:f.service.getDeviceId(),outbox:f.reporter.health(),failures:{},withdrawal:f.store.getSnapshot().withdrawal};
-  const panel=projectUsagePanel(health,[],f.service,{identity:false,receiver:false});
-  const html=renderUsagePanel(panel);
-  assert.match(html,/撤回/); assert.match(html,/USAGE_STORAGE_UNAVAILABLE/); assert.match(html,/unconfirmed|未确认/);
-  assert.doesNotMatch(html,/Usage storage is unavailable\./);
+  const panel=projectUsagePanel(health,[],f.service);
+  assert.equal(panel.withdrawal.state,'unconfirmed');
+  assert.equal(panel.withdrawal.lastError,'USAGE_STORAGE_UNAVAILABLE');
+  assert.doesNotMatch(JSON.stringify(panel),/Usage storage is unavailable\./);
 });

@@ -454,17 +454,6 @@ export function UsageResendPanel({revision=0}:{revision?:number}) {
   );
 }
 
-/** Same authenticated Fetch registry for Web and the Desktop carrier. No write API. */
-export async function fetchUsagePanel(signal:AbortSignal):Promise<string> {
-  const carrier=window.__DSH_TRANSPORT__;
-  const init:RequestInit={method:'GET',credentials:'same-origin',cache:'no-store',signal};
-  const response=carrier?.fetch
-    ? await carrier.fetch('api/hanamesh/usage/panel/view',init)
-    : await globalThis.fetch('api/hanamesh/usage/panel/view',init);
-  if(!response.ok||!response.headers.get('content-type')?.startsWith('text/html'))throw new Error('USAGE_PANEL_UNAVAILABLE');
-  return await response.text();
-}
-
 /** One record as the person sees it: what, when, and whether the server has it (with the server's reason). */
 export interface UsageRecordRow {eventId:string;hanaRef:string;action:'install'|'open'|'use'|'uninstall';occurredAt:string;upload:'pending'|'sent'|'duplicate'|'rejected';code:string|null}
 export interface UsageRecordsSnapshot {

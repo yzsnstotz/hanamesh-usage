@@ -128,12 +128,20 @@ try{
   if(pageSource){for(const event of result.pageEvents.events){assert(rows.has(event.eventId));assert.equal(api.events({limit:200}).events.find(e=>e.eventId===event.eventId).upload.state,'sent');}result.openUploadReadback=0;}
   const panel=api.panel();assert.equal(panel.events.filter(event=>event.action==='use').length,1);assert(panel.events.every(event=>event.signature.state==='success'));assert(panel.events.every(event=>event.upload.state==='sent'));
   assert.deepEqual(api.panel(),panel);result.panelReadback={scope:'REAL_INSTALLED_HOST_PANEL_PROJECTION_NO_GUI',...panel};
-  const panelRequest=new Request(`http://127.0.0.1:${result.hostPort}/api/hanamesh/usage/panel/view`);
-  const panelResponse=await ctx.connection.createSharedFetchHandler('/api').fetch(panelRequest);assert.equal(panelResponse.status,200);const html=await panelResponse.text();
-  assert(html.includes('测试身份 / 合成签名供给')&&html.includes('测试接收端 / 非生产上报')&&html.includes('command:'));
-  assert(!/<script/i.test(html));assert(!html.includes(use[0].signature));await writeFile(join(evidence,'panel.html'),html);
+  const panelRequest=new Request(`http://127.0.0.1:${result.hostPort}/api/hanamesh/usage/panel`);
+  const panelResponse=await ctx.connection.createSharedFetchHandler('/api').fetch(panelRequest);
+  assert.equal(panelResponse.status,200);
+  assert.match(panelResponse.headers.get('content-type'),/^application\/json\b/);
+  assert.equal(panelResponse.headers.get('cache-control'),'no-store');
+  assert.equal(panelResponse.headers.get('x-content-type-options'),'nosniff');
+  const panelBody=await panelResponse.text();
+  assert.deepEqual(JSON.parse(panelBody),panel);
+  assert(panel.events.some(event=>event.eventId===use[0].eventId&&event.evidenceRef===use[0].evidenceRef));
+  assert(!panelBody.includes(use[0].signature));
+  assert(panel.events.every(event=>!Object.hasOwn(event,'nonce')));
+  await writeFile(join(evidence,'panel.json'),panelBody);
   const unauth=await fetch(panelRequest.url);assert.equal(unauth.status,401);
-  result.panelTransport={scope:'REAL_CONNECTION_EXACT_ROUTE_ALREADY_AUTHENTICATED_DISPATCH_NOT_BROWSER',authenticatedDispatch:panelResponse.status,unauthenticatedHTTP:unauth.status,htmlSha256:createHash('sha256').update(html).digest('hex'),scriptFree:true};
+  result.panelTransport={scope:'REAL_CONNECTION_EXACT_ROUTE_ALREADY_AUTHENTICATED_DISPATCH_NOT_BROWSER',authenticatedDispatch:panelResponse.status,unauthenticatedHTTP:unauth.status,jsonSha256:createHash('sha256').update(panelBody).digest('hex')};
   consent='withheld';for(const fn of listeners)fn(consent,new Date().toISOString());await api.drain();
   assert.equal(rows.size,0);assert.equal(api.events().total,0);assert.equal(api.health().withdrawal.state,'sent');
   await execute();assert.equal(api.events().total,0);assert.equal(rows.size,0);

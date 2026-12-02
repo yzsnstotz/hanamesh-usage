@@ -1,6 +1,5 @@
 // @ts-check
 import { UsageError, exportEventProjection, renderUsage, validateFilter } from '../core/index.js';
-import { renderUsagePanel } from './panel.js';
 import { resendEventIds } from './resend-input.js';
 /** Build-only optional transport augmentation; public CLI declarations do not require Connection.
  * @typedef {import('@deepseek-ai/dsh-client-connection').HostConnectionService} OptionalConnection
@@ -45,7 +44,7 @@ function parseEventFilter(url) {
  */
 export function mountTransport(ctx, api) {
   const base = '/api/hanamesh/usage';
-  for (const [path,method] of [[base,'GET'],[`${base}/view`,'GET'],[`${base}/export`,'POST'],[`${base}/health`,'GET'],[`${base}/events`,'GET'],[`${base}/panel`,'GET'],[`${base}/panel/view`,'GET'],[`${base}/panel/remote`,'GET'],[`${base}/events/resend`,'POST']]) {
+  for (const [path,method] of [[base,'GET'],[`${base}/view`,'GET'],[`${base}/export`,'POST'],[`${base}/health`,'GET'],[`${base}/events`,'GET'],[`${base}/panel`,'GET'],[`${base}/panel/remote`,'GET'],[`${base}/events/resend`,'POST']]) {
     const dispose = ctx.connection.fetch.register({
       path: /** @type {string} */ (path), methods: [/** @type {'GET'|'POST'} */ (method)], requestBody: 'buffered',
       fetch: async request => {
@@ -64,11 +63,9 @@ export function mountTransport(ctx, api) {
             // Read-only; an unreachable or refusing server is reported in the body as unknown, never as zero.
             return new Response(JSON.stringify(await api.remote()),{headers});
           }
-          if(path===`${base}/panel`||path===`${base}/panel/view`){
+          if(path===`${base}/panel`){
             if([...url.searchParams].length!==0)throw new UsageError('INVALID_FILTER');
-            const panel=api.panel();
-            if(path.endsWith('/view'))return new Response(renderUsagePanel(panel),{headers:{...headers,'content-type':'text/html; charset=utf-8','content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"}});
-            return new Response(JSON.stringify(panel),{headers});
+            return new Response(JSON.stringify(api.panel()),{headers});
           }
           if (path === `${base}/health`) {
             if ([...url.searchParams].length !== 0) throw new UsageError('INVALID_FILTER');

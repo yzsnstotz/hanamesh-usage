@@ -51,7 +51,7 @@ PK1 兼容候选：开发输入更新为 DSH 0.2.2-rc.1 / Cordis 4.1.0 / Schemas
 - `POST /api/hanamesh/usage/export`
 - `GET /api/hanamesh/usage/health`
 - `GET /api/hanamesh/usage/events`
-- `GET /api/hanamesh/usage/panel`、`/panel/view`、`/panel/remote`（rc.16）
+- `GET /api/hanamesh/usage/panel`、`/panel/remote`（rc.16）
 
 `ctx.hanameshUsage` 提供 `query`、`export`、`health`、`drain`、`reconcile`、`record`、`panel` 与 rc.16 的 `remote`。`record` 只接受其它 HanaMesh 插件投递的 `open` / `use`，安装与卸载由 Loader 观测产生。rc.7 起 `record` 还接受可选 `sourceHanaRef`（来源 Hana，npm 包名）、`targetRef`（目标应用 / 会话，≤160 的 `[A-Za-z0-9][A-Za-z0-9_.:-]*`）与只配 `use` 的 `receipt {providerId, model|null, count≥1}`；同一 `idempotencyKey` 再投递不同归因或回执得到 `rejected: EVENT_IDENTITY_CONFLICT`，不覆盖。
 
@@ -94,9 +94,9 @@ hanamesh-server rc.34 + 全新 PG，`setup.mjs` 用公开 CLI 把普通样本和
 
 ## Usage 本机记录与诊断
 
-正常安装后，公开 `./client` 在 Settings 注册「HanaMesh 使用记录」。记录直接显示在原生面板，刷新只读；诊断区保留重发。认证路由 `/api/hanamesh/usage/panel` 提供同一设备的最小投影，`/panel/view` 提供无脚本、无表单的只读 HTML。主体缺失或不匹配显示未知，设备缺失不显示其他设备的缓存。
+正常安装后，公开 `./client` 在 Settings 注册「HanaMesh 使用记录」。记录直接显示在原生面板，刷新只读；诊断区保留重发。认证路由 `/api/hanamesh/usage/panel` 提供当前设备的最小 JSON 投影。主体缺失或不匹配显示未知，设备缺失不显示其他设备的缓存。
 
-签名由当前设备公钥做 Ed25519 校验；密码学校验与接收端确认分别显示，不输出 nonce 或原始签名。测试用的输入编辑器和三调用桥只在 `tests/fixtures/usage-verification-*`，不在生产入口或配置中。
+JSON 投影使用当前设备公钥做 Ed25519 校验，分别提供密码学校验与接收端确认的状态，不输出 nonce 或原始签名。测试用的输入编辑器和三调用桥只在 `tests/fixtures/usage-verification-*`，不在生产入口或配置中。
 
 构建复用锁定 TypeScript 生成公开 lazy-CJS 格式，React 从平台获取；不新增生产依赖或 bundler。
 
@@ -119,7 +119,7 @@ hanamesh-server rc.34 + 全新 PG，`setup.mjs` 用公开 CLI 把普通样本和
 分页继续沿原 offset/after。无 schema、迁移、签名、业务时间窗或默认值变更。
 
 两项是 Cordis 插件 config，例如 `{eventRetentionDays:90,queryLimit:100}`，无效值报 `INVALID_CONFIG`。
-Usage 开发小面板及 `panel().policy` 显示实际值；读取配置不会写入、采集或改变同意。
+`panel().policy` 提供实际值；读取配置不会写入、采集或改变同意。
 正式 C-USAGE-LOCAL `health()` 的闭合形状保持原样：`failures` 记录 code→count，
 `inventory.available/lastScanAt` 表示最近扫描状态。读取失败不会记录原 Error 或包路径。
 Inventory 暴露 `INVENTORY_FAILED/INVENTORY_ENTRY_UNREADABLE/INVENTORY_PACKAGE_*`；单个已装插件读不到（例如 DSH 报 `incompatible-version` 不加载）时只跳过它：
