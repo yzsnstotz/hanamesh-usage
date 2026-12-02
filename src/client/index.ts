@@ -3,7 +3,7 @@ import { createElement as h, useEffect, useState, useRef } from 'react';
 /** Public Settings Slot subset used here; mirrors the frozen platform contract. */
 interface SettingsSlots {
   inject(name:string, mount:()=>()=>void):unknown;
-  register(options:{name:string;id?:string;key?:string;order:number;label:string}, component:import('react').ComponentType<any>):()=>void;
+  register(options:{name:string;id?:string;key?:string;order:number;label:string|(()=>string)}, component:import('react').ComponentType<any>):()=>void;
 }
 interface PageSource {entryId:string;moduleName:string;surface:string}
 type IssueResult={disposition:string;credential?:string};
@@ -13,6 +13,7 @@ interface PagesRemote {
 }
 interface ClientContext {
   slots:SettingsSlots;
+  locale?:UsageLocale;
   layout?:{selectPanel(id:string):void};
   remote:{$mount(contribution:import('@deepseek-ai/dsh-typert-protocol').TypertRemoteContribution):Promise<()=>void>;hanameshUsagePages:PagesRemote};
   on(name:'internal/get',listener:(caller:unknown,name:string,error:unknown,next:()=>unknown)=>unknown):()=>void;
@@ -23,6 +24,271 @@ interface Carrier { fetch?(input:string|URL, init:RequestInit):Promise<Response>
 declare global { interface Window { __DSH_TRANSPORT__?:Carrier } }
 
 export const inject=['slots','remote'];
+
+/** DSH locale service (@deepseek-ai/dsh-client-locale LocaleFace subset), injected optionally at runtime. */
+interface UsageLocale {
+  register(ns:string,dicts:Record<string,Record<string,string>>):()=>void;
+  bind(ns:string):(key:string,params?:Record<string,unknown>)=>string;
+  getSnapshot():{active:string};
+  subscribe(fn:()=>void):()=>void;
+}
+/** Page text follows DSH's current language (Settings → General → Language, else the system language, else English).
+ * zh and en are provided; DSH resolves other languages through its fallback chain, which ends at English. */
+export const usageMessages:Record<'zh'|'en',Record<string,string>>={
+  zh:{
+    "skip.incompatible-version":"和当前 DSH 版本不兼容，DSH 没有加载它",
+    "skip.not-bundle":"不是 DSH 能加载的插件包",
+    "skip.unsupported-platform":"不支持这台电脑的系统",
+    "skip.operation-error":"DSH 加载它时出错",
+    "skip.load-error":"DSH 加载它时出错",
+    "skip.missing":"插件文件暂时读不到（可能正在安装或升级）",
+    "skip.unknown-availability":"DSH 没有说明它的文件状态",
+    "skip.invalid-version":"版本号无法识别",
+    "action.install":"安装",
+    "action.open":"打开",
+    "action.use":"使用",
+    "action.uninstall":"卸载",
+    "reason.USAGE_POINTS_HANA_REF_UNRESOLVED":"该插件不在 HanaMesh 目录里，服务端没有接收（不计积分）",
+    "reason.USAGE_POINTS_HANA_ID_VERSION_UNSUPPORTED":"服务端无法识别该插件的目录编号，没有接收",
+    "reason.LEGACY_NONCE_UNSUPPORTED":"旧版记录无法按当前上传格式重传；已保留本机，请再次使用插件产生新记录",
+    "reason.USAGE_EVENT_HOST_REJECTED":"服务端没有接收这条记录",
+    "reason.USAGE_CLOCK_SKEW":"本机时间与服务端相差太大，服务端没有接收",
+    "reason.USAGE_EVENT_CONFLICT":"与服务端已有的同一条记录内容不一致",
+    "reason.USAGE_NONCE_REUSED":"与服务端已有记录冲突",
+    "reason.USAGE_INPUT_INVALID":"记录格式没有通过服务端校验",
+    "reason.UPLOAD_UNAVAILABLE":"服务端暂时连不上，稍后会自动再传",
+    "reason.USAGE_SETTINGS_HTTP_404":"后端版本过旧，缺上报设置接口；升级后端后自动重试",
+    "reason.USAGE_EVENT_HOOK_FAILED":"服务端收到了，但处理这批记录时出错，整批没有写入；稍后会自动再传",
+    "reason.USAGE_RATE_LIMITED":"服务端限流，稍后会自动再传",
+    "reason.USAGE_IDENTITY_UNAVAILABLE":"服务端身份服务暂时不可用，稍后会自动再传",
+    "reason.UPLOAD_UNAUTHORIZED":"服务端不认这台设备的签名（设备可能还没注册）",
+    "reason.UPLOAD_RESPONSE_INVALID":"服务端的回复格式不对，记录先留在本机",
+    "reason.USAGE_STORAGE_UNAVAILABLE":"服务端存储结果未知，暂停自动重传；可在下方「诊断」里手动重发",
+    "reason.UPLOAD_STATE_PERSIST_FAILED":"本机保存上报状态失败",
+    "reason.WITHDRAW_UNAVAILABLE":"删除服务端记录的请求暂时没有送达，会再试",
+    "reason.REASON_UNREADABLE":"服务端给了原因，但格式无法识别",
+    "reason.DEVICE_NOT_REGISTERED":"设备正在向服务端注册（打开数据授权后才注册），注册后自动上报",
+    "reason.CORE_SESSION_UNAVAILABLE":"暂时读不到 HanaMesh Core 的设备状态，稍后自动重试",
+    "reason.INVENTORY_SOURCE_UNAVAILABLE":"DSH 的插件管理服务不在，暂时读不到你装了哪些插件",
+    "reason.INVENTORY_SOURCE_UNREADABLE":"读取 DSH 插件管理服务出错",
+    "reason.INVENTORY_FAILED":"读取插件清单出错",
+    "reason.uploadHttp":"服务端回了 HTTP {status}，没有可读的错误码；稍后会自动再传",
+    "note.USAGE_POINTS_SCORING_DISABLED":"官方插件 · 不计积分",
+    "note.HOST_NOTE_UNREADABLE":"服务端附了说明，但格式无法识别",
+    "upload.received":"服务端已收到",
+    "upload.receivedNote":"服务端已收到 · {note}",
+    "upload.rejected":"未被接收：{reason}",
+    "upload.rejectedResend":"未被接收：{reason}（条件满足后可在「诊断」里重发）",
+    "upload.pending":"等待上报",
+    "upload.pendingReason":"等待上报（{reason}）",
+    "outbox.offline":"没有配置服务端：记录只保存在本机，不会上报。",
+    "outbox.unconfirmed":"上一次上报结果未知，已暂停自动重传。",
+    "outbox.counts":"服务端已收到 {received} 条，等待上报 {pending} 条，未被接收 {rejected} 条。",
+    "outbox.last":"最近一次：{reason}",
+    "withdrawal.sent":"已撤回同意，服务端已删除本设备的原始记录 {count} 条。",
+    "withdrawal.offline":"已撤回同意，本机记录已删除；没有配置服务端，无需删除服务端记录。",
+    "withdrawal.unconfirmed":"已撤回同意；服务端删除结果未知，会再确认。",
+    "withdrawal.pending":"已撤回同意，本机记录已删除；正在请求服务端删除原始记录（已尝试 {attempts} 次）。",
+    "withdrawal.pendingReason":"已撤回同意，本机记录已删除；正在请求服务端删除原始记录（已尝试 {attempts} 次）：{reason}。",
+    "records.unavailable":"使用记录读取失败（USAGE_PANEL_UNAVAILABLE）。可以点「刷新」再试；刷新不会采集或上报任何东西。",
+    "common.loading":"读取中…",
+    "consent.noCore":"没有找到 HanaMesh Core：不记录。请确认 HanaMesh Core 插件已安装并启用。",
+    "consent.granted":"已同意：记录你安装、打开和使用的插件（只有时间、插件名和动作，不含对话内容）。",
+    "consent.withheld":"未同意：不记录任何使用。要开始记录，到「设置 → HanaMesh」打开「数据授权」。",
+    "records.title":"本机使用记录",
+    "records.details":"记录与上报详情",
+    "records.nextRetry":"下次自动重试：",
+    "inventory.error":"插件清单：{reason}{kind}；安装/卸载记录暂停，恢复后自动补上。",
+    "inventory.kind":"（{kind}）",
+    "inventory.skipped":"有 {count} 个已装插件这次没能读取，已跳过（其余插件照常记录；之前记过的不会被当成卸载）：",
+    "inventory.noName":"（无名称）",
+    "inventory.skippedRow":"{name}：{reason}",
+    "filtered":"已忽略 {commands} 次命令、{pages} 次页面打开：它们属于 DSH 自带或不是你装的插件，不记录。",
+    "withdraw.howto":"撤回：到「设置 → HanaMesh」关闭「数据授权」。关闭后不再记录，本机记录立即删除，并请求服务端删除本设备的原始记录。",
+    "remote.checking":"查询中…",
+    "remote.check":"查看服务端记录数",
+    "remote.available":" 服务端有本设备的原始记录 {total} 条。",
+    "remote.offline":" 没有配置服务端。",
+    "remote.unknown":" 服务端暂时查不到（{reason}），不代表 0 条。",
+    "empty.offTitle":"使用记录未开启",
+    "empty.offBody":"开启后才记录摘要。登录与设备绑定不会自动授权。撤回时清空本机记录，并单独核对服务端删除结果。",
+    "empty.manageConsent":"管理数据授权",
+    "metrics.label":"本机记录摘要",
+    "metrics.local":"本机记录",
+    "metrics.pending":"等待上报",
+    "metrics.received":"已接收",
+    "search.label":"搜索使用记录",
+    "search.placeholder":"搜索插件、动作或记录编号",
+    "status.label":"上传状态",
+    "status.all":"全部状态",
+    "status.pending":"等待上报",
+    "status.sent":"已接收",
+    "status.duplicate":"重复已接收",
+    "status.rejected":"未被接收",
+    "empty.noneTitle":"还没有记录",
+    "empty.noMatchTitle":"没有符合筛选条件的记录",
+    "empty.noneBody":"打开一个插件页面或执行一个插件命令后会出现在这里。",
+    "empty.noMatchBody":"请调整搜索或状态筛选。",
+    "empty.clear":"清空筛选",
+    "table.label":"本设备使用记录",
+    "table.time":"时间",
+    "table.plugin":"插件",
+    "table.action":"动作",
+    "table.status":"状态",
+    "page.label":"HanaMesh 使用记录",
+    "page.breadcrumbLabel":"位置",
+    "page.eyebrow":"USAGE / ACTIVITY",
+    "page.title":"记录，由你决定。",
+    "page.subtitle":"本机摘要与上传状态。账号绑定、数据授权和模型连接分别管理。",
+    "page.refresh":"刷新",
+    "page.navigationError":"账号与设备页面暂不可用。请确认 HanaMesh Core 已启用，或在设置 → HanaMesh 管理数据授权。",
+    "page.diagnostics":"诊断",
+    "page.footer":"HanaMesh · Let every use bloom.",
+    "nav.label":"使用记录",
+    "settings.label":"HanaMesh 使用记录",
+    "resend.label":"Usage 重发原记录",
+    "resend.title":"重发本设备原记录",
+    "resend.body":"仅在明确选择后尝试一次。未确认记录不会自动重发。",
+    "resend.submit":"重发所选记录",
+    "resend.busy":"重发处理中…",
+    "resend.state":"同意：{consent}；撤回：{withdrawal}",
+    "resend.result":"实际重发结果",
+  },
+  en:{
+    "skip.incompatible-version":"Not compatible with this DSH version, so DSH didn't load it",
+    "skip.not-bundle":"Not a plugin package DSH can load",
+    "skip.unsupported-platform":"Doesn't support this computer's system",
+    "skip.operation-error":"DSH hit an error loading it",
+    "skip.load-error":"DSH hit an error loading it",
+    "skip.missing":"Its files can't be read right now (it may be installing or updating)",
+    "skip.unknown-availability":"DSH didn't report the state of its files",
+    "skip.invalid-version":"Its version number isn't recognized",
+    "action.install":"Install",
+    "action.open":"Open",
+    "action.use":"Use",
+    "action.uninstall":"Uninstall",
+    "reason.USAGE_POINTS_HANA_REF_UNRESOLVED":"This plugin isn't in the HanaMesh catalog, so the server didn't accept it (no points)",
+    "reason.USAGE_POINTS_HANA_ID_VERSION_UNSUPPORTED":"The server couldn't recognize this plugin's catalog ID and didn't accept it",
+    "reason.LEGACY_NONCE_UNSUPPORTED":"This older record can't be re-sent in the current upload format. It's kept on this device; use the plugin again to create a new record",
+    "reason.USAGE_EVENT_HOST_REJECTED":"The server didn't accept this record",
+    "reason.USAGE_CLOCK_SKEW":"This device's clock is too far from the server's, so the server didn't accept it",
+    "reason.USAGE_EVENT_CONFLICT":"Doesn't match the same record already on the server",
+    "reason.USAGE_NONCE_REUSED":"Conflicts with a record already on the server",
+    "reason.USAGE_INPUT_INVALID":"The record didn't pass the server's format check",
+    "reason.UPLOAD_UNAVAILABLE":"Can't reach the server right now; it will retry automatically",
+    "reason.USAGE_SETTINGS_HTTP_404":"The server is too old and lacks the upload settings endpoint; it will retry automatically after the server is upgraded",
+    "reason.USAGE_EVENT_HOOK_FAILED":"The server received the batch but failed while processing it, so nothing was saved; it will retry automatically",
+    "reason.USAGE_RATE_LIMITED":"The server is rate limiting; it will retry automatically",
+    "reason.USAGE_IDENTITY_UNAVAILABLE":"The server's identity service is temporarily unavailable; it will retry automatically",
+    "reason.UPLOAD_UNAUTHORIZED":"The server doesn't recognize this device's signature (the device may not be registered yet)",
+    "reason.UPLOAD_RESPONSE_INVALID":"The server's reply had the wrong format; records stay on this device for now",
+    "reason.USAGE_STORAGE_UNAVAILABLE":"The server storage result is unknown, so automatic retries are paused; you can re-send manually under Diagnostics below",
+    "reason.UPLOAD_STATE_PERSIST_FAILED":"Couldn't save the upload state on this device",
+    "reason.WITHDRAW_UNAVAILABLE":"The request to delete server records hasn't gone through yet; it will try again",
+    "reason.REASON_UNREADABLE":"The server gave a reason, but its format isn't recognized",
+    "reason.DEVICE_NOT_REGISTERED":"This device is registering with the server (registration starts once data sharing is on); uploads start after that",
+    "reason.CORE_SESSION_UNAVAILABLE":"Can't read the device state from HanaMesh Core right now; it will retry automatically",
+    "reason.INVENTORY_SOURCE_UNAVAILABLE":"DSH's plugin manager isn't available, so the installed plugins can't be read right now",
+    "reason.INVENTORY_SOURCE_UNREADABLE":"Error reading DSH's plugin manager",
+    "reason.INVENTORY_FAILED":"Error reading the plugin list",
+    "reason.uploadHttp":"The server replied HTTP {status} without a readable error code; it will retry automatically",
+    "note.USAGE_POINTS_SCORING_DISABLED":"Official plugin · no points",
+    "note.HOST_NOTE_UNREADABLE":"The server attached a note, but its format isn't recognized",
+    "upload.received":"Received by server",
+    "upload.receivedNote":"Received by server · {note}",
+    "upload.rejected":"Not accepted: {reason}",
+    "upload.rejectedResend":"Not accepted: {reason} (you can re-send it under Diagnostics once the conditions are met)",
+    "upload.pending":"Waiting to upload",
+    "upload.pendingReason":"Waiting to upload ({reason})",
+    "outbox.offline":"No server is configured: records stay on this device and aren't uploaded.",
+    "outbox.unconfirmed":"The result of the last upload is unknown, so automatic retries are paused.",
+    "outbox.counts":"Received by server: {received}. Waiting to upload: {pending}. Not accepted: {rejected}.",
+    "outbox.last":" Last attempt: {reason}",
+    "withdrawal.sent":"Consent withdrawn. The server deleted {count} raw records from this device.",
+    "withdrawal.offline":"Consent withdrawn and local records deleted. No server is configured, so there is nothing to delete on a server.",
+    "withdrawal.unconfirmed":"Consent withdrawn. The server deletion result is unknown; it will be checked again.",
+    "withdrawal.pending":"Consent withdrawn and local records deleted. Asking the server to delete the raw records (tried {attempts} times).",
+    "withdrawal.pendingReason":"Consent withdrawn and local records deleted. Asking the server to delete the raw records (tried {attempts} times): {reason}.",
+    "records.unavailable":"Couldn't read usage records (USAGE_PANEL_UNAVAILABLE). Click Refresh to try again; refreshing never collects or uploads anything.",
+    "common.loading":"Loading…",
+    "consent.noCore":"HanaMesh Core not found: nothing is recorded. Make sure the HanaMesh Core plugin is installed and enabled.",
+    "consent.granted":"Allowed: records the plugins you install, open and use (only time, plugin name and action; no conversation content).",
+    "consent.withheld":"Not allowed: nothing is recorded. To start recording, turn on Data sharing in Settings → HanaMesh.",
+    "records.title":"Usage on this device",
+    "records.details":"Recording and upload details",
+    "records.nextRetry":"Next automatic retry: ",
+    "inventory.error":"Plugin list: {reason}{kind}. Install and uninstall records are paused and will be filled in once it recovers.",
+    "inventory.kind":" ({kind})",
+    "inventory.skipped":"{count} installed plugin(s) couldn't be read this time and were skipped (other plugins are recorded as usual; earlier records aren't treated as uninstalls):",
+    "inventory.noName":"(no name)",
+    "inventory.skippedRow":"{name}: {reason}",
+    "filtered":"Ignored {commands} command(s) and {pages} page open(s): they belong to DSH itself or to plugins you didn't install, so they aren't recorded.",
+    "withdraw.howto":"To withdraw: turn off Data sharing in Settings → HanaMesh. Recording stops, local records are deleted right away, and the server is asked to delete this device's raw records.",
+    "remote.checking":"Checking…",
+    "remote.check":"Check server record count",
+    "remote.available":" The server has {total} raw records from this device.",
+    "remote.offline":" No server is configured.",
+    "remote.unknown":" Can't check the server right now ({reason}); this doesn't mean 0.",
+    "empty.offTitle":"Usage recording is off",
+    "empty.offBody":"Summaries are recorded only after you turn it on. Signing in and binding a device don't turn it on. Withdrawing clears local records, and server deletion is checked separately.",
+    "empty.manageConsent":"Manage data sharing",
+    "metrics.label":"Local record summary",
+    "metrics.local":"Local records",
+    "metrics.pending":"Waiting to upload",
+    "metrics.received":"Received",
+    "search.label":"Search usage records",
+    "search.placeholder":"Search plugin, action or record ID",
+    "status.label":"Upload status",
+    "status.all":"All statuses",
+    "status.pending":"Waiting to upload",
+    "status.sent":"Received",
+    "status.duplicate":"Received (duplicate)",
+    "status.rejected":"Not accepted",
+    "empty.noneTitle":"No records yet",
+    "empty.noMatchTitle":"No records match the filters",
+    "empty.noneBody":"Records appear here after you open a plugin page or run a plugin command.",
+    "empty.noMatchBody":"Adjust the search or status filter.",
+    "empty.clear":"Clear filters",
+    "table.label":"Usage records on this device",
+    "table.time":"Time",
+    "table.plugin":"Plugin",
+    "table.action":"Action",
+    "table.status":"Status",
+    "page.label":"HanaMesh usage",
+    "page.breadcrumbLabel":"Location",
+    "page.eyebrow":"USAGE / ACTIVITY",
+    "page.title":"Your records, your call.",
+    "page.subtitle":"Local summary and upload status. Account binding, data sharing and model connections are managed separately.",
+    "page.refresh":"Refresh",
+    "page.navigationError":"The account and device page isn't available. Make sure HanaMesh Core is enabled, or manage data sharing in Settings → HanaMesh.",
+    "page.diagnostics":"Diagnostics",
+    "page.footer":"HanaMesh · Let every use bloom.",
+    "nav.label":"Usage",
+    "settings.label":"HanaMesh usage",
+    "resend.label":"Re-send usage records",
+    "resend.title":"Re-send this device's original records",
+    "resend.body":"Tried once, only for records you select. Unconfirmed records are never re-sent automatically.",
+    "resend.submit":"Re-send selected records",
+    "resend.busy":"Re-sending…",
+    "resend.state":"Consent: {consent}; withdrawal: {withdrawal}",
+    "resend.result":"Actual re-send result",
+  },
+};
+const LOCALE_NS='hanamesh.usage';
+let locale:UsageLocale|null=null;
+const localeListeners=new Set<()=>void>();
+const notifyLocale=()=>{for(const fn of [...localeListeners])fn();};
+/** Same rule as Market: without the DSH locale service, the zh dictionary. */
+export function t(key:string,params?:Record<string,unknown>):string {
+  if(locale)return locale.bind(LOCALE_NS)(key,params);
+  const template=usageMessages.zh[key]??key;
+  return params?template.replace(/\{(\w+)\}/g,(match,name:string)=>name in params?String(params[name]):match):template;
+}
+const language=():string=>locale?.getSnapshot().active??'zh';
+function useLocale():void {
+  const [,set]=useState(0);
+  useEffect(()=>{const bump=()=>set(n=>n+1);localeListeners.add(bump);return ()=>{localeListeners.delete(bump);};},[]);
+}
 
 function object(value:unknown):value is Record<string,unknown> {
   return value!==null&&typeof value==='object'&&!Array.isArray(value);
@@ -126,6 +392,7 @@ async function fetchResendPanel(signal:AbortSignal):Promise<ResendPanelSnapshot>
 
 /** Normal Settings controls. Reading this component grants no resend intent. */
 export function UsageResendPanel({revision=0}:{revision?:number}) {
+  useLocale();
   const [panel,setPanel]=useState<ResendPanelSnapshot|null>(null);
   const [selected,setSelected]=useState<string[]>([]);
   const [busy,setBusy]=useState(false);
@@ -169,21 +436,21 @@ export function UsageResendPanel({revision=0}:{revision?:number}) {
       if(mounted.current&&!controller.signal.aborted)setBusy(false);
     });
   }
-  return h('section',{'aria-label':'Usage 重发原记录'},
-    h('h3',null,'重发本设备原记录'),
-    h('p',null,'仅在明确选择后尝试一次。未确认记录不会自动重发。'),
-    loading?h('p',{role:'status'},'读取中…'):null,
+  return h('section',{'aria-label':t('resend.label')},
+    h('h3',null,t('resend.title')),
+    h('p',null,t('resend.body')),
+    loading?h('p',{role:'status'},t('common.loading')):null,
     ...candidates.map(event=>h('label',{key:event.eventId,style:{display:'block'}},
       h('input',{type:'checkbox',value:event.eventId,checked:selected.includes(event.eventId),disabled:blocked,onChange:(change:import('react').ChangeEvent<HTMLInputElement>)=>{
         if(request.current!==null||blocked)return;
         const checked=change.currentTarget.checked;
         setSelected(ids=>checked?Array.from(new Set([...ids,event.eventId])):ids.filter(id=>id!==event.eventId));
       }}),event.eventId,' · ',result?.events.find(item=>item.eventId===event.eventId)?.delivery??event.upload,' · ',event.code??'null')),
-    h('button',{type:'button',disabled:blocked||selected.length===0,onClick:execute},'重发所选记录'),
-    busy?h('p',{role:'status'},'重发处理中…'):null,
-    h('p',null,'同意：',consent??'unknown','；撤回：',withdrawal===undefined?'unknown':withdrawal===null?'null':JSON.stringify(withdrawal)),
+    h('button',{type:'button',disabled:blocked||selected.length===0,onClick:execute},t('resend.submit')),
+    busy?h('p',{role:'status'},t('resend.busy')):null,
+    h('p',null,t('resend.state',{consent:consent??'unknown',withdrawal:withdrawal===undefined?'unknown':withdrawal===null?'null':JSON.stringify(withdrawal)})),
     error===null?null:h('p',{role:'alert'},error),
-    result===null?null:h('pre',{'aria-label':'实际重发结果'},JSON.stringify({state:result.state,code:result.code,events:result.events,health:result.health===null?null:{outbox:{state:result.health.outbox.state,lastError:result.health.outbox.lastError},withdrawal:result.health.withdrawal}},null,2)),
+    result===null?null:h('pre',{'aria-label':t('resend.result')},JSON.stringify({state:result.state,code:result.code,events:result.events,health:result.health===null?null:{outbox:{state:result.health.outbox.state,lastError:result.health.outbox.lastError},withdrawal:result.health.withdrawal}},null,2)),
   );
 }
 
@@ -206,64 +473,27 @@ export interface UsageRecordsSnapshot {
   withdrawal:WithdrawalSnapshot|null;rows:UsageRecordRow[];
   inventory:{lastError:string|null;failureKind:string|null;skipped:{name:string|null;reason:string}[]}|null;filtered:{commands:number;pages:number}|null;
 }
-/** Why a declared plugin was skipped (DSH ManagementError codes and Usage's own tokens); unknown tokens shown as-is. */
-const skipText:Record<string,string>={
-  'incompatible-version':'和当前 DSH 版本不兼容，DSH 没有加载它',
-  'not-bundle':'不是 DSH 能加载的插件包',
-  'unsupported-platform':'不支持这台电脑的系统',
-  'operation-error':'DSH 加载它时出错',
-  'load-error':'DSH 加载它时出错',
-  missing:'插件文件暂时读不到（可能正在安装或升级）',
-  'unknown-availability':'DSH 没有说明它的文件状态',
-  'invalid-version':'版本号无法识别',
-};
-const actionText:Record<UsageRecordRow['action'],string>={install:'安装',open:'打开',use:'使用',uninstall:'卸载'};
-/** Plain-language reasons. Unknown tokens are shown as-is rather than hidden. */
-const reasonText:Record<string,string>={
-  USAGE_POINTS_HANA_REF_UNRESOLVED:'该插件不在 HanaMesh 目录里，服务端没有接收（不计积分）',
-  USAGE_POINTS_HANA_ID_VERSION_UNSUPPORTED:'服务端无法识别该插件的目录编号，没有接收',
-  LEGACY_NONCE_UNSUPPORTED:'旧版记录无法按当前上传格式重传；已保留本机，请再次使用插件产生新记录',
-  USAGE_EVENT_HOST_REJECTED:'服务端没有接收这条记录',
-  USAGE_CLOCK_SKEW:'本机时间与服务端相差太大，服务端没有接收',
-  USAGE_EVENT_CONFLICT:'与服务端已有的同一条记录内容不一致',
-  USAGE_NONCE_REUSED:'与服务端已有记录冲突',
-  USAGE_INPUT_INVALID:'记录格式没有通过服务端校验',
-  UPLOAD_UNAVAILABLE:'服务端暂时连不上，稍后会自动再传',
-  USAGE_SETTINGS_HTTP_404:'后端版本过旧，缺上报设置接口；升级后端后自动重试',
-  USAGE_EVENT_HOOK_FAILED:'服务端收到了，但处理这批记录时出错，整批没有写入；稍后会自动再传',
-  USAGE_RATE_LIMITED:'服务端限流，稍后会自动再传',
-  USAGE_IDENTITY_UNAVAILABLE:'服务端身份服务暂时不可用，稍后会自动再传',
-  UPLOAD_UNAUTHORIZED:'服务端不认这台设备的签名（设备可能还没注册）',
-  UPLOAD_RESPONSE_INVALID:'服务端的回复格式不对，记录先留在本机',
-  USAGE_STORAGE_UNAVAILABLE:'服务端存储结果未知，暂停自动重传；可在下方「诊断」里手动重发',
-  UPLOAD_STATE_PERSIST_FAILED:'本机保存上报状态失败',
-  WITHDRAW_UNAVAILABLE:'删除服务端记录的请求暂时没有送达，会再试',
-  REASON_UNREADABLE:'服务端给了原因，但格式无法识别',
-  DEVICE_NOT_REGISTERED:'设备正在向服务端注册（打开数据授权后才注册），注册后自动上报',
-  CORE_SESSION_UNAVAILABLE:'暂时读不到 HanaMesh Core 的设备状态，稍后自动重试',
-  INVENTORY_SOURCE_UNAVAILABLE:'DSH 的插件管理服务不在，暂时读不到你装了哪些插件',
-  INVENTORY_SOURCE_UNREADABLE:'读取 DSH 插件管理服务出错',
-  INVENTORY_FAILED:'读取插件清单出错',
-};
-export const usageReason=(code:string|null):string=>{if(code===null)return '';const http=/^UPLOAD_HTTP_(\d{3})$/.exec(code);if(http)return `服务端回了 HTTP ${http[1]}，没有可读的错误码；稍后会自动再传`;const own=code.includes(':')?code.slice(code.indexOf(':')+1):code;return reasonText[own]??reasonText[code]??own;};
-const hostNoteText:Record<string,string>={USAGE_POINTS_SCORING_DISABLED:'官方插件 · 不计积分',HOST_NOTE_UNREADABLE:'服务端附了说明，但格式无法识别'};
+/** Skip reasons are DSH ManagementError codes and Usage's own tokens; action and server reason texts live in usageMessages. Unknown tokens are shown as-is rather than hidden. */
+const known=(prefix:string,code:string):string|null=>Object.hasOwn(usageMessages.zh,`${prefix}.${code}`)?t(`${prefix}.${code}`):null;
+const actionLabel=(action:UsageRecordRow['action']):string=>t(`action.${action}`);
+export const usageReason=(code:string|null):string=>{if(code===null)return '';const http=/^UPLOAD_HTTP_(\d{3})$/.exec(code);if(http)return t('reason.uploadHttp',{status:http[1]});const own=code.includes(':')?code.slice(code.indexOf(':')+1):code;return known('reason',own)??known('reason',code)??own;};
 function uploadText(row:UsageRecordRow,note?:string):string {
-  if(row.upload==='sent'||row.upload==='duplicate')return note?`服务端已收到 · ${hostNoteText[note]??note}`:'服务端已收到';
-  if(row.upload==='rejected')return `未被接收：${usageReason(row.code)}${hostRejection(row.code)?'（条件满足后可在「诊断」里重发）':''}`;
-  return row.code?`等待上报（${usageReason(row.code)}）`:'等待上报';
+  if(row.upload==='sent'||row.upload==='duplicate')return note?t('upload.receivedNote',{note:known('note',note)??note}):t('upload.received');
+  if(row.upload==='rejected')return t(hostRejection(row.code)?'upload.rejectedResend':'upload.rejected',{reason:usageReason(row.code)});
+  return row.code?t('upload.pendingReason',{reason:usageReason(row.code)}):t('upload.pending');
 }
 function outboxText(snapshot:UsageRecordsSnapshot):string {
   const o=snapshot.outbox;
-  if(o.state==='offline')return '没有配置服务端：记录只保存在本机，不会上报。';
-  if(o.state==='unconfirmed')return '上一次上报结果未知，已暂停自动重传。';
-  const counts=`服务端已收到 ${o.sent+o.duplicate} 条，等待上报 ${o.pending} 条，未被接收 ${o.rejected} 条。`;
-  return o.lastError?`${counts}最近一次：${usageReason(o.lastError)}`:counts;
+  if(o.state==='offline')return t('outbox.offline');
+  if(o.state==='unconfirmed')return t('outbox.unconfirmed');
+  const counts=t('outbox.counts',{received:o.sent+o.duplicate,pending:o.pending,rejected:o.rejected});
+  return o.lastError?counts+t('outbox.last',{reason:usageReason(o.lastError)}):counts;
 }
 function withdrawalText(w:WithdrawalSnapshot):string {
-  if(w.state==='sent')return `已撤回同意，服务端已删除本设备的原始记录 ${w.deletedEvents??0} 条。`;
-  if(w.state==='offline')return '已撤回同意，本机记录已删除；没有配置服务端，无需删除服务端记录。';
-  if(w.state==='unconfirmed')return '已撤回同意；服务端删除结果未知，会再确认。';
-  return `已撤回同意，本机记录已删除；正在请求服务端删除原始记录（已尝试 ${w.attempts} 次）${w.lastError?`：${usageReason(w.lastError)}`:''}。`;
+  if(w.state==='sent')return t('withdrawal.sent',{count:w.deletedEvents??0});
+  if(w.state==='offline')return t('withdrawal.offline');
+  if(w.state==='unconfirmed')return t('withdrawal.unconfirmed');
+  return w.lastError?t('withdrawal.pendingReason',{attempts:w.attempts,reason:usageReason(w.lastError)}):t('withdrawal.pending',{attempts:w.attempts});
 }
 async function fetchUsageRecords(signal:AbortSignal):Promise<UsageRecordsSnapshot> {
   const response=await usageFetch('api/hanamesh/usage/panel',{method:'GET',credentials:'same-origin',cache:'no-store',signal});
@@ -295,15 +525,16 @@ async function fetchRemoteRecords(signal:AbortSignal):Promise<RemoteView> {
   if(Array.isArray(value.events))for(const event of value.events)if(object(event)&&typeof event.eventId==='string'&&object(event.hostNote)&&typeof event.hostNote.code==='string')notes[event.eventId]=event.hostNote.code;
   return {state:value.state as RemoteView['state'],total:Number.isSafeInteger(value.total)?value.total as number:null,code:typeof value.code==='string'?value.code:null,notes};
 }
-const localTime=(iso:string)=>{const date=new Date(iso);return Number.isNaN(date.getTime())?iso:date.toLocaleString();};
+const localTime=(iso:string)=>{const date=new Date(iso);return Number.isNaN(date.getTime())?iso:date.toLocaleString(language());};
 
 /** The person's view of their usage records. Reading never collects, uploads or resends anything. */
 /** Filter only the already-read local page. Unknown uploads never become successes. */
 export function visibleUsageRows(rows:readonly UsageRecordRow[],query:string,status:string):UsageRecordRow[] {
   const needle=query.trim().toLocaleLowerCase();
-  return rows.filter(row=>(status==='all'||row.upload===status)&&(!needle||[row.hanaRef,actionText[row.action],row.eventId].some(value=>value.toLocaleLowerCase().includes(needle))));
+  return rows.filter(row=>(status==='all'||row.upload===status)&&(!needle||[row.hanaRef,actionLabel(row.action),row.eventId].some(value=>value.toLocaleLowerCase().includes(needle))));
 }
 export function UsageRecords({revision=0,onManageConsent}:{revision?:number;onManageConsent?:()=>void}) {
+  useLocale();
   const [snapshot,setSnapshot]=useState<UsageRecordsSnapshot|null>(null);
   const [error,setError]=useState<string|null>(null);
   const [remote,setRemote]=useState<RemoteView|null>(null);
@@ -324,46 +555,46 @@ export function UsageRecords({revision=0,onManageConsent}:{revision?:number;onMa
     void fetchRemoteRecords(controller.signal).then(value=>{if(!controller.signal.aborted)setRemote(value);},()=>{if(!controller.signal.aborted)setRemote({state:'unknown',total:null,code:'REMOTE_UNAVAILABLE',notes:{}});})
       .finally(()=>{if(remoteRequest.current===controller)remoteRequest.current=null;if(!controller.signal.aborted)setRemoteBusy(false);});
   }
-  if(error!==null)return h('p',{role:'alert','data-hanamesh-usage-records':'unavailable'},'使用记录读取失败（USAGE_PANEL_UNAVAILABLE）。可以点「刷新」再试；刷新不会采集或上报任何东西。');
-  if(snapshot===null)return h('p',{role:'status','data-hanamesh-usage-records':'loading'},'读取中…');
+  if(error!==null)return h('p',{role:'alert','data-hanamesh-usage-records':'unavailable'},t('records.unavailable'));
+  if(snapshot===null)return h('p',{role:'status','data-hanamesh-usage-records':'loading'},t('common.loading'));
   const consentLine=snapshot.core!=='present'
-    ?'没有找到 HanaMesh Core：不记录。请确认 HanaMesh Core 插件已安装并启用。'
+    ?t('consent.noCore')
     :snapshot.consent==='granted'
-      ?'已同意：记录你安装、打开和使用的插件（只有时间、插件名和动作，不含对话内容）。'
-      :'未同意：不记录任何使用。要开始记录，到「设置 → HanaMesh」打开「数据授权」。';
+      ?t('consent.granted')
+      :t('consent.withheld');
   const rows=visibleUsageRows(snapshot.rows,query,status);
   return h('div',{'data-hanamesh-usage-records':'ready',className:'hm-usage-card'},
-    h('h2',null,'本机使用记录'),
-    h('details',{className:'hm-usage-status-details'},h('summary',null,'记录与上报详情'),
+    h('h2',null,t('records.title')),
+    h('details',{className:'hm-usage-status-details'},h('summary',null,t('records.details')),
     h('p',{'data-hanamesh-usage-consent':snapshot.consent},consentLine),
     h('p',{'data-hanamesh-usage-outbox':snapshot.outbox.state},outboxText(snapshot)),
     snapshot.outbox.state==='backoff'&&snapshot.outbox.nextAttemptAt!==null
-      ?h('p',{role:'status','data-hanamesh-usage-retry':snapshot.outbox.nextAttemptAt},'下次自动重试：',h('time',{dateTime:snapshot.outbox.nextAttemptAt},localTime(snapshot.outbox.nextAttemptAt))):null,
+      ?h('p',{role:'status','data-hanamesh-usage-retry':snapshot.outbox.nextAttemptAt},t('records.nextRetry'),h('time',{dateTime:snapshot.outbox.nextAttemptAt},localTime(snapshot.outbox.nextAttemptAt))):null,
     snapshot.withdrawal?h('p',{role:'status','data-hanamesh-usage-withdrawal':snapshot.withdrawal.state},withdrawalText(snapshot.withdrawal)):null,
-    snapshot.inventory?.lastError?h('p',{role:'alert','data-hanamesh-usage-inventory':snapshot.inventory.lastError},`插件清单：${usageReason(snapshot.inventory.lastError)}${snapshot.inventory.failureKind?`（${snapshot.inventory.failureKind}）`:''}；安装/卸载记录暂停，恢复后自动补上。`):null,
+    snapshot.inventory?.lastError?h('p',{role:'alert','data-hanamesh-usage-inventory':snapshot.inventory.lastError},t('inventory.error',{reason:usageReason(snapshot.inventory.lastError),kind:snapshot.inventory.failureKind?t('inventory.kind',{kind:snapshot.inventory.failureKind}):''})):null,
     snapshot.inventory&&snapshot.inventory.skipped.length>0?h('div',{'data-hanamesh-usage-skipped':String(snapshot.inventory.skipped.length)},
-      h('p',null,`有 ${snapshot.inventory.skipped.length} 个已装插件这次没能读取，已跳过（其余插件照常记录；之前记过的不会被当成卸载）：`),
-      h('ul',null,...snapshot.inventory.skipped.map(row=>h('li',{key:`${row.name}:${row.reason}`},`${row.name??'（无名称）'}：${skipText[row.reason]??row.reason}`)))):null,
-    snapshot.filtered&&(snapshot.filtered.commands>0||snapshot.filtered.pages>0)?h('p',{'data-hanamesh-usage-filtered':'true'},`已忽略 ${snapshot.filtered.commands} 次命令、${snapshot.filtered.pages} 次页面打开：它们属于 DSH 自带或不是你装的插件，不记录。`):null,
-    h('p',null,'撤回：到「设置 → HanaMesh」关闭「数据授权」。关闭后不再记录，本机记录立即删除，并请求服务端删除本设备的原始记录。'),
+      h('p',null,t('inventory.skipped',{count:snapshot.inventory.skipped.length})),
+      h('ul',null,...snapshot.inventory.skipped.map(row=>h('li',{key:`${row.name}:${row.reason}`},t('inventory.skippedRow',{name:row.name??t('inventory.noName'),reason:known('skip',row.reason)??row.reason}))))):null,
+    snapshot.filtered&&(snapshot.filtered.commands>0||snapshot.filtered.pages>0)?h('p',{'data-hanamesh-usage-filtered':'true'},t('filtered',{commands:snapshot.filtered.commands,pages:snapshot.filtered.pages})):null,
+    h('p',null,t('withdraw.howto')),
     h('div',null,
-      h('button',{type:'button',disabled:remoteBusy,onClick:checkRemote},remoteBusy?'查询中…':'查看服务端记录数'),
+      h('button',{type:'button',disabled:remoteBusy,onClick:checkRemote},remoteBusy?t('remote.checking'):t('remote.check')),
       remote===null?null:h('span',{role:'status','data-hanamesh-usage-remote':remote.state},
-        remote.state==='available'?` 服务端有本设备的原始记录 ${remote.total??0} 条。`
-          :remote.state==='offline'?' 没有配置服务端。':` 服务端暂时查不到（${usageReason(remote.code)}），不代表 0 条。`))),
+        remote.state==='available'?t('remote.available',{total:remote.total??0})
+          :remote.state==='offline'?t('remote.offline'):t('remote.unknown',{reason:usageReason(remote.code)})))),
     snapshot.consent!=='granted'
-      ?h('div',{className:'hm-usage-empty'},h('span',{className:'hm-usage-empty-icon','aria-hidden':true}),h('b',null,'使用记录未开启'),h('p',null,'开启后才记录摘要。登录与设备绑定不会自动授权。撤回时清空本机记录，并单独核对服务端删除结果。'),onManageConsent?h('button',{type:'button',onClick:onManageConsent},'管理数据授权'):null)
+      ?h('div',{className:'hm-usage-empty'},h('span',{className:'hm-usage-empty-icon','aria-hidden':true}),h('b',null,t('empty.offTitle')),h('p',null,t('empty.offBody')),onManageConsent?h('button',{type:'button',onClick:onManageConsent},t('empty.manageConsent')):null)
       :h('div',null,
-        h('div',{className:'hm-usage-metrics','aria-label':'本机记录摘要'},
-          ...[['本机记录',snapshot.total],['等待上报',snapshot.outbox.pending],['已接收',snapshot.outbox.sent+snapshot.outbox.duplicate]].map(([label,value])=>h('div',{key:label},h('span',null,label),h('strong',null,value)))),
+        h('div',{className:'hm-usage-metrics','aria-label':t('metrics.label')},
+          ...[[t('metrics.local'),snapshot.total],[t('metrics.pending'),snapshot.outbox.pending],[t('metrics.received'),snapshot.outbox.sent+snapshot.outbox.duplicate]].map(([label,value])=>h('div',{key:label},h('span',null,label),h('strong',null,value)))),
         h('div',{className:'hm-usage-toolbar'},
-          h('input',{type:'search','aria-label':'搜索使用记录',placeholder:'搜索插件、动作或记录编号',value:query,onChange:(event:{currentTarget:{value:string}})=>setQuery(event.currentTarget.value)}),
-          h('select',{'aria-label':'上传状态',value:status,onChange:(event:{currentTarget:{value:string}})=>setStatus(event.currentTarget.value)},...([['all','全部状态'],['pending','等待上报'],['sent','已接收'],['duplicate','重复已接收'],['rejected','未被接收']] as const).map(([value,label])=>h('option',{key:value,value},label)))),
-        rows.length===0?h('div',{className:'hm-usage-empty'},h('b',null,snapshot.rows.length===0?'还没有记录':'没有符合筛选条件的记录'),h('p',null,snapshot.rows.length===0?'打开一个插件页面或执行一个插件命令后会出现在这里。':'请调整搜索或状态筛选。'),query||status!=='all'?h('button',{type:'button',onClick:()=>{setQuery('');setStatus('all');}},'清空筛选'):null)
-        :h('div',{className:'hm-usage-table'},h('table',{'aria-label':'本设备使用记录'},
-        h('thead',null,h('tr',null,h('th',null,'时间'),h('th',null,'插件'),h('th',null,'动作'),h('th',null,'状态'))),
+          h('input',{type:'search','aria-label':t('search.label'),placeholder:t('search.placeholder'),value:query,onChange:(event:{currentTarget:{value:string}})=>setQuery(event.currentTarget.value)}),
+          h('select',{'aria-label':t('status.label'),value:status,onChange:(event:{currentTarget:{value:string}})=>setStatus(event.currentTarget.value)},...(['all','pending','sent','duplicate','rejected'] as const).map(value=>h('option',{key:value,value},t(`status.${value}`))))),
+        rows.length===0?h('div',{className:'hm-usage-empty'},h('b',null,snapshot.rows.length===0?t('empty.noneTitle'):t('empty.noMatchTitle')),h('p',null,snapshot.rows.length===0?t('empty.noneBody'):t('empty.noMatchBody')),query||status!=='all'?h('button',{type:'button',onClick:()=>{setQuery('');setStatus('all');}},t('empty.clear')):null)
+        :h('div',{className:'hm-usage-table'},h('table',{'aria-label':t('table.label')},
+        h('thead',null,h('tr',null,h('th',null,t('table.time')),h('th',null,t('table.plugin')),h('th',null,t('table.action')),h('th',null,t('table.status')))),
         h('tbody',null,...rows.map(row=>h('tr',{key:row.eventId,'data-hanamesh-usage-row':row.upload},
-          h('td',null,localTime(row.occurredAt)),h('td',null,row.hanaRef),h('td',null,actionText[row.action]),h('td',null,uploadText(row,remote?.notes[row.eventId])))))))),
+          h('td',null,localTime(row.occurredAt)),h('td',null,row.hanaRef),h('td',null,actionLabel(row.action)),h('td',null,uploadText(row,remote?.notes[row.eventId])))))))),
   );
 }
 
@@ -382,18 +613,19 @@ const usagePageStyles=`
 
 /** Settings section and keyed main page share the same authoritative records. */
 export function UsagePanel({onManageConsent}:{onManageConsent?:()=>void}={}) {
+  useLocale();
   const [revision,setRevision]=useState(0);
   const [navigationError,setNavigationError]=useState(false);
   const manage=onManageConsent?()=>{try{onManageConsent();setNavigationError(false);}catch{setNavigationError(true);}}:undefined;
-  return h('section',{'aria-label':'HanaMesh 使用记录',className:'hm-usage-page'},
+  return h('section',{'aria-label':t('page.label'),className:'hm-usage-page',lang:language()},
     h('style',null,usagePageStyles),
-    h('nav',{'aria-label':'位置',className:'hm-usage-breadcrumb'},'HanaMesh 使用记录'),
-    h('header',null,h('div',null,h('div',{className:'hm-usage-eyebrow'},'USAGE / ACTIVITY'),h('h1',null,'记录，由你决定。'),h('p',null,'本机摘要与上传状态。账号绑定、数据授权和模型连接分别管理。')),h('button',{type:'button',onClick:()=>setRevision(value=>value+1)},'刷新')),
-    navigationError?h('p',{role:'alert'},'账号与设备页面暂不可用。请确认 HanaMesh Core 已启用，或在设置 → HanaMesh 管理数据授权。'):null,
+    h('nav',{'aria-label':t('page.breadcrumbLabel'),className:'hm-usage-breadcrumb'},t('page.label')),
+    h('header',null,h('div',null,h('div',{className:'hm-usage-eyebrow'},t('page.eyebrow')),h('h1',null,t('page.title')),h('p',null,t('page.subtitle'))),h('button',{type:'button',onClick:()=>setRevision(value=>value+1)},t('page.refresh'))),
+    navigationError?h('p',{role:'alert'},t('page.navigationError')):null,
     h(UsageRecords,{revision,...(manage?{onManageConsent:manage}:{})}),
-    h('details',null,h('summary',null,'诊断'),
+    h('details',null,h('summary',null,t('page.diagnostics')),
       h(UsageResendPanel,{revision})),
-    h('footer',null,'HanaMesh · Let every use bloom.'),
+    h('footer',null,t('page.footer')),
   );
 }
 
@@ -454,6 +686,12 @@ function presentedPage(component:import('react').ComponentType<any>,source:PageS
 /** Install before awaiting Remote mounting, so concurrent slot registrations are captured. */
 export async function apply(ctx:ClientContext):Promise<void> {
   let closed=false;
+  // Optional: DSH without the locale service keeps the zh dictionary (as Market does). Never awaited, so it never blocks.
+  void ctx.inject(['locale'],scoped=>{
+    const face=scoped.locale;if(!face)return;
+    scoped.effect(()=>face.register(LOCALE_NS,usageMessages));
+    scoped.effect(()=>{locale=face;notifyLocale();const stop=face.subscribe(notifyLocale);return ()=>{stop();if(locale===face){locale=null;notifyLocale();}};});
+  });
   let pagesContext:ClientContext|null=null;
   const stop=ctx.on('internal/get',(caller,name,_error,next)=>{
     const service=next();
@@ -478,12 +716,12 @@ export async function apply(ctx:ClientContext):Promise<void> {
   await ctx.inject(['remote.hanameshUsagePages','slots'],scoped=>{
     pagesContext=scoped;
     scoped.effect(()=>()=>{if(pagesContext===scoped)pagesContext=null;});
-    scoped.slots.inject('settings.section',()=>scoped.slots.register({name:'settings.section',id:'hanamesh-usage',order:80,label:'HanaMesh 使用记录'},UsagePanel));
+    scoped.slots.inject('settings.section',()=>scoped.slots.register({name:'settings.section',id:'hanamesh-usage',order:80,label:()=>t('settings.label')},UsagePanel));
     // Optional feature scope: the immediate Usage observer never waits on layout.
     // Keys are documented public navigation seats, not Session identities.
     scoped.inject(['layout'],page=>{
-      page.slots.inject('main',()=>page.slots.register({name:'main',key:'hanamesh-usage',order:12,label:'使用记录'},()=>h<{onManageConsent?:()=>void}>(UsagePanel,{onManageConsent:()=>page.layout!.selectPanel('hanamesh-account')})));
-      page.slots.inject('sidebar.panellist',()=>page.slots.register({name:'sidebar.panellist',id:'hanamesh-usage',order:-10,label:'使用记录'},UsagePanelIcon));
+      page.slots.inject('main',()=>page.slots.register({name:'main',key:'hanamesh-usage',order:12,label:()=>t('nav.label')},()=>h<{onManageConsent?:()=>void}>(UsagePanel,{onManageConsent:()=>page.layout!.selectPanel('hanamesh-account')})));
+      page.slots.inject('sidebar.panellist',()=>page.slots.register({name:'sidebar.panellist',id:'hanamesh-usage',order:-10,label:()=>t('nav.label')},UsagePanelIcon));
     });
   });
 }

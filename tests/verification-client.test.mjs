@@ -158,7 +158,7 @@ test('settings endpoint 404 explains the old backend and displays the actual nex
     assert.match(visible,/下次自动重试/);
     const retry=nodes(h.tree).find(node=>node.type==='time'&&node.props.dateTime===nextAttemptAt);
     assert(retry,'the server-projected nextAttemptAt must survive parsing and reach the visible time element');
-    assert.equal(text(retry),new Date(nextAttemptAt).toLocaleString());
+    assert.equal(text(retry),new Date(nextAttemptAt).toLocaleString('zh'),'without the DSH locale service the page uses zh, dates included');
     assert.equal(nodes(h.tree).filter(node=>node.props['data-hanamesh-usage-row']==='pending').length,1);
   }finally{h.dispose();}
 });
@@ -355,6 +355,59 @@ test('VCLIENT12 Usage Settings shows the records natively (no iframe), with reas
   click(h, /查看服务端记录数/); await h.settle();
   assert.match(text(h.tree), /服务端有本设备的原始记录 4 条/);
   h.dispose();
+});
+
+/** A DSH locale service (dsh-client-locale LocaleFace) whose active language is `active`, resolving through `chain`. */
+function fakeLocale(active, chain = [active, 'en']) {
+  const dicts = new Map(), listeners = new Set();let current = active;
+  return {
+    register(ns, value) { dicts.set(ns, value); for (const fn of listeners) fn(); return () => dicts.delete(ns); },
+    bind(ns) { return (key, params) => { const d = dicts.get(ns) ?? {}; const lang = [current, ...chain].find(id => d[id]?.[key] !== undefined); const template = lang ? d[lang][key] : key; return params ? template.replace(/\{(\w+)\}/g, (m, n) => n in params ? String(params[n]) : m) : template; }; },
+    getSnapshot() { return { active: current }; },
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    switchTo(id) { current = id; for (const fn of [...listeners]) fn(); },
+  };
+}
+async function withLocale(h, face) {
+  const entries = [];
+  const ctx = { locale: face, on: () => () => {}, effect: fn => fn(), remote: { $mount: async () => () => {} },
+    layout: { selectPanel() {} }, inject(deps, run) { run(ctx); return Promise.resolve(); },
+    slots: { inject(name, fn) { fn(); }, register(options) { entries.push(options); return () => {}; } } };
+  await h.api.apply(ctx);
+  return entries;
+}
+test('VCLIENT12-en the Usage page follows the DSH language: English with no Chinese text, dates in the active language', async () => {
+  const { h } = enabledClient(); requireBridge(h);
+  const face = fakeLocale('en');
+  await withLocale(h, face);
+  h.render(h.api.UsagePanel); await h.settle();
+  const all = text(h.tree);
+  assert.doesNotMatch(all.replace(/\.hm-usage[\s\S]*?\}\s/g, ''), /[一-鿿]/, 'no hard-coded Chinese remains on the English page');
+  assert.match(all, /HanaMesh usage/); assert.match(all, /Usage on this device/); assert.match(all, /Allowed: records the plugins you install, open and use/);
+  assert.match(all, /Received by server: 1\. Waiting to upload: 1\. Not accepted: 1\./);
+  assert.match(all, /Not accepted: This plugin isn't in the HanaMesh catalog/);
+  assert.match(all, /Received by server · Official plugin · no points/);
+  assert.match(all, /The server replied HTTP 502/);
+  assert.match(all, /1 installed plugin\(s\) couldn't be read this time[\s\S]*dsh-jumpserver: Not compatible with this DSH version/);
+  assert.match(all, /Ignored 2 command\(s\) and 1 page open\(s\)/);
+  assert.equal(nodes(h.tree).filter(node => node.type === 'select' && node.props['aria-label'] === 'Upload status').length, 1);
+  assert.match(all, /Diagnostics/); assert.match(all, /Re-send selected records/);
+  const row = nodes(h.tree).find(node => node.props['data-hanamesh-usage-row'] === 'sent');
+  assert.equal(text(row.children[0]), new Date('2026-10-15T01:00:00.000Z').toLocaleString('en'));
+  face.switchTo('zh'); await h.settle();
+  assert.match(text(h.tree), /本机使用记录/, 'switching the DSH language re-renders the open page');
+  h.dispose();
+});
+test('Usage registers its sidebar and settings labels as functions so they follow the DSH language', async () => {
+  const { h } = enabledClient();
+  const face = fakeLocale('en');
+  const entries = await withLocale(h, face);
+  const labels = () => Object.fromEntries(entries.filter(entry => typeof entry.label === 'function').map(entry => [`${entry.name}:${entry.id ?? entry.key}`, entry.label()]));
+  assert.deepEqual(labels(), { 'settings.section:hanamesh-usage': 'HanaMesh usage', 'main:hanamesh-usage': 'Usage', 'sidebar.panellist:hanamesh-usage': 'Usage' });
+  face.switchTo('zh');
+  assert.deepEqual(labels(), { 'settings.section:hanamesh-usage': 'HanaMesh 使用记录', 'main:hanamesh-usage': '使用记录', 'sidebar.panellist:hanamesh-usage': '使用记录' });
+  face.switchTo('ja');
+  assert.equal(labels()['main:hanamesh-usage'], 'Usage', 'languages without a Usage dictionary fall back to English like DSH');
 });
 
 test('VCLIENT13 editor stays hidden until capability resolves and aborts capability work on disposal', async () => {
