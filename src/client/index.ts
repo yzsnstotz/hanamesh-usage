@@ -14,7 +14,6 @@ interface PagesRemote {
 interface ClientContext {
   slots:SettingsSlots;
   locale?:UsageLocale;
-  layout?:{selectPanel(id:string):void};
   remote:{$mount(contribution:import('@deepseek-ai/dsh-typert-protocol').TypertRemoteContribution):Promise<()=>void>;hanameshUsagePages:PagesRemote};
   on(name:'internal/get',listener:(caller:unknown,name:string,error:unknown,next:()=>unknown)=>unknown):()=>void;
   effect(fn:()=>unknown):unknown;
@@ -36,6 +35,12 @@ interface UsageLocale {
  * zh and en are provided; DSH resolves other languages through its fallback chain, which ends at English. */
 export const usageMessages:Record<'zh'|'en',Record<string,string>>={
   zh:{
+    "switch.title":"记录使用情况",
+    "switch.body":"只记录插件的安装、打开、使用和卸载，不含对话和文件内容。",
+    "switch.elsewhere":"在 HanaMesh 页的「使用记录」里开启或关闭。",
+    "summary":"本机 {total} 条 · 已上报 {sent} · 等待 {pending} · 未被接收 {rejected}",
+    "lastUpload":"最近上报 {time}",
+    "reasons.footnote":"没被接收的原因：超过 30 天的记录服务器不再收；HanaMesh 目录里没有的插件（比如 DSH 自带插件）不计积分。官方插件的记录会接收，但不计积分。",
     "skip.incompatible-version":"和当前 DSH 版本不兼容，DSH 没有加载它",
     "skip.not-bundle":"不是 DSH 能加载的插件包",
     "skip.unsupported-platform":"不支持这台电脑的系统",
@@ -73,18 +78,17 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "reason.INVENTORY_SOURCE_UNREADABLE":"读取 DSH 插件管理服务出错",
     "reason.INVENTORY_FAILED":"读取插件清单出错",
     "reason.uploadHttp":"服务端回了 HTTP {status}，没有可读的错误码；稍后会自动再传",
-    "note.USAGE_POINTS_SCORING_DISABLED":"官方插件 · 不计积分",
+    "note.USAGE_POINTS_SCORING_DISABLED":"官方插件不计积分",
     "note.HOST_NOTE_UNREADABLE":"服务端附了说明，但格式无法识别",
-    "upload.received":"服务端已收到",
-    "upload.receivedNote":"服务端已收到 · {note}",
+    "upload.received":"已上报",
+    "upload.receivedNote":"已上报 · {note}",
     "upload.rejected":"未被接收：{reason}",
     "upload.rejectedResend":"未被接收：{reason}（条件满足后可在「诊断」里重发）",
     "upload.pending":"等待上报",
     "upload.pendingReason":"等待上报（{reason}）",
     "outbox.offline":"没有配置服务端：记录只保存在本机，不会上报。",
     "outbox.unconfirmed":"上一次上报结果未知，已暂停自动重传。",
-    "outbox.counts":"服务端已收到 {received} 条，等待上报 {pending} 条，未被接收 {rejected} 条。",
-    "outbox.last":"最近一次：{reason}",
+    "outbox.last":"最近一次上报：{reason}",
     "withdrawal.sent":"已撤回同意，服务端已删除本设备的原始记录 {count} 条。",
     "withdrawal.offline":"已撤回同意，本机记录已删除；没有配置服务端，无需删除服务端记录。",
     "withdrawal.unconfirmed":"已撤回同意；服务端删除结果未知，会再确认。",
@@ -93,10 +97,6 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "records.unavailable":"使用记录读取失败（USAGE_PANEL_UNAVAILABLE）。可以点「刷新」再试；刷新不会采集或上报任何东西。",
     "common.loading":"读取中…",
     "consent.noCore":"没有找到 HanaMesh Core：不记录。请确认 HanaMesh Core 插件已安装并启用。",
-    "consent.granted":"已同意：记录你安装、打开和使用的插件（只有时间、插件名和动作，不含对话内容）。",
-    "consent.withheld":"未同意：不记录任何使用。要开始记录，到「设置 → HanaMesh」打开「数据授权」。",
-    "records.title":"本机使用记录",
-    "records.details":"记录与上报详情",
     "records.nextRetry":"下次自动重试：",
     "inventory.error":"插件清单：{reason}{kind}；安装/卸载记录暂停，恢复后自动补上。",
     "inventory.kind":"（{kind}）",
@@ -104,30 +104,23 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "inventory.noName":"（无名称）",
     "inventory.skippedRow":"{name}：{reason}",
     "filtered":"已忽略 {commands} 次命令、{pages} 次页面打开：它们属于 DSH 自带或不是你装的插件，不记录。",
-    "withdraw.howto":"撤回：到「设置 → HanaMesh」关闭「数据授权」。关闭后不再记录，本机记录立即删除，并请求服务端删除本设备的原始记录。",
     "remote.checking":"查询中…",
     "remote.check":"查看服务端记录数",
     "remote.available":" 服务端有本设备的原始记录 {total} 条。",
     "remote.offline":" 没有配置服务端。",
     "remote.unknown":" 服务端暂时查不到（{reason}），不代表 0 条。",
-    "empty.offTitle":"使用记录未开启",
-    "empty.offBody":"开启后才记录摘要。登录与设备绑定不会自动授权。撤回时清空本机记录，并单独核对服务端删除结果。",
-    "empty.manageConsent":"管理数据授权",
-    "metrics.label":"本机记录摘要",
-    "metrics.local":"本机记录",
-    "metrics.pending":"等待上报",
-    "metrics.received":"已接收",
+    "empty.offTitle":"使用记录已关闭",
+    "empty.offBody":"关闭期间不记录、不累计积分。",
     "search.label":"搜索使用记录",
     "search.placeholder":"搜索插件、动作或记录编号",
-    "status.label":"上传状态",
-    "status.all":"全部状态",
+    "status.label":"按状态筛选",
+    "status.all":"全部",
     "status.pending":"等待上报",
-    "status.sent":"已接收",
-    "status.duplicate":"重复已接收",
+    "status.sent":"已上报",
     "status.rejected":"未被接收",
     "empty.noneTitle":"还没有记录",
     "empty.noMatchTitle":"没有符合筛选条件的记录",
-    "empty.noneBody":"打开一个插件页面或执行一个插件命令后会出现在这里。",
+    "empty.noneBody":"装一个插件并在会话里用一次，这里就会出现记录。",
     "empty.noMatchBody":"请调整搜索或状态筛选。",
     "empty.clear":"清空筛选",
     "table.label":"本设备使用记录",
@@ -136,14 +129,8 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "table.action":"动作",
     "table.status":"状态",
     "page.label":"HanaMesh 使用记录",
-    "page.breadcrumbLabel":"位置",
-    "page.eyebrow":"USAGE / ACTIVITY",
-    "page.title":"记录，由你决定。",
-    "page.subtitle":"本机摘要与上传状态。账号绑定、数据授权和模型连接分别管理。",
     "page.refresh":"刷新",
-    "page.navigationError":"账号与设备页面暂不可用。请确认 HanaMesh Core 已启用，或在设置 → HanaMesh 管理数据授权。",
     "page.diagnostics":"诊断",
-    "page.footer":"HanaMesh · Let every use bloom.",
     "nav.label":"使用记录",
     "settings.label":"HanaMesh 使用记录",
     "resend.label":"Usage 重发原记录",
@@ -155,6 +142,12 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "resend.result":"实际重发结果",
   },
   en:{
+    "switch.title":"Record usage",
+    "switch.body":"Only plugin installs, opens, uses and uninstalls. Never conversations or file contents.",
+    "switch.elsewhere":"Turn it on or off under Usage on the HanaMesh page.",
+    "summary":"{total} on this computer · {sent} sent · {pending} waiting · {rejected} not accepted",
+    "lastUpload":"Last sent {time}",
+    "reasons.footnote":"Why some were not accepted: the server does not take records older than 30 days, and plugins outside the HanaMesh catalog (such as DSH built-ins) earn no points. Official plugins are recorded but earn no points.",
     "skip.incompatible-version":"Not compatible with this DSH version, so DSH didn't load it",
     "skip.not-bundle":"Not a plugin package DSH can load",
     "skip.unsupported-platform":"Doesn't support this computer's system",
@@ -192,18 +185,17 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "reason.INVENTORY_SOURCE_UNREADABLE":"Error reading DSH's plugin manager",
     "reason.INVENTORY_FAILED":"Error reading the plugin list",
     "reason.uploadHttp":"The server replied HTTP {status} without a readable error code; it will retry automatically",
-    "note.USAGE_POINTS_SCORING_DISABLED":"Official plugin · no points",
+    "note.USAGE_POINTS_SCORING_DISABLED":"official plugins earn no points",
     "note.HOST_NOTE_UNREADABLE":"The server attached a note, but its format isn't recognized",
-    "upload.received":"Received by server",
-    "upload.receivedNote":"Received by server · {note}",
+    "upload.received":"Sent",
+    "upload.receivedNote":"Sent · {note}",
     "upload.rejected":"Not accepted: {reason}",
     "upload.rejectedResend":"Not accepted: {reason} (you can re-send it under Diagnostics once the conditions are met)",
     "upload.pending":"Waiting to upload",
     "upload.pendingReason":"Waiting to upload ({reason})",
     "outbox.offline":"No server is configured: records stay on this device and aren't uploaded.",
     "outbox.unconfirmed":"The result of the last upload is unknown, so automatic retries are paused.",
-    "outbox.counts":"Received by server: {received}. Waiting to upload: {pending}. Not accepted: {rejected}.",
-    "outbox.last":" Last attempt: {reason}",
+    "outbox.last":"Last upload: {reason}",
     "withdrawal.sent":"Consent withdrawn. The server deleted {count} raw records from this device.",
     "withdrawal.offline":"Consent withdrawn and local records deleted. No server is configured, so there is nothing to delete on a server.",
     "withdrawal.unconfirmed":"Consent withdrawn. The server deletion result is unknown; it will be checked again.",
@@ -212,10 +204,6 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "records.unavailable":"Couldn't read usage records (USAGE_PANEL_UNAVAILABLE). Click Refresh to try again; refreshing never collects or uploads anything.",
     "common.loading":"Loading…",
     "consent.noCore":"HanaMesh Core not found: nothing is recorded. Make sure the HanaMesh Core plugin is installed and enabled.",
-    "consent.granted":"Allowed: records the plugins you install, open and use (only time, plugin name and action; no conversation content).",
-    "consent.withheld":"Not allowed: nothing is recorded. To start recording, turn on Data sharing in Settings → HanaMesh.",
-    "records.title":"Usage on this device",
-    "records.details":"Recording and upload details",
     "records.nextRetry":"Next automatic retry: ",
     "inventory.error":"Plugin list: {reason}{kind}. Install and uninstall records are paused and will be filled in once it recovers.",
     "inventory.kind":" ({kind})",
@@ -223,30 +211,23 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "inventory.noName":"(no name)",
     "inventory.skippedRow":"{name}: {reason}",
     "filtered":"Ignored {commands} command(s) and {pages} page open(s): they belong to DSH itself or to plugins you didn't install, so they aren't recorded.",
-    "withdraw.howto":"To withdraw: turn off Data sharing in Settings → HanaMesh. Recording stops, local records are deleted right away, and the server is asked to delete this device's raw records.",
     "remote.checking":"Checking…",
     "remote.check":"Check server record count",
     "remote.available":" The server has {total} raw records from this device.",
     "remote.offline":" No server is configured.",
     "remote.unknown":" Can't check the server right now ({reason}); this doesn't mean 0.",
     "empty.offTitle":"Usage recording is off",
-    "empty.offBody":"Summaries are recorded only after you turn it on. Signing in and binding a device don't turn it on. Withdrawing clears local records, and server deletion is checked separately.",
-    "empty.manageConsent":"Manage data sharing",
-    "metrics.label":"Local record summary",
-    "metrics.local":"Local records",
-    "metrics.pending":"Waiting to upload",
-    "metrics.received":"Received",
+    "empty.offBody":"Nothing is recorded and no points are earned while it is off.",
     "search.label":"Search usage records",
     "search.placeholder":"Search plugin, action or record ID",
-    "status.label":"Upload status",
-    "status.all":"All statuses",
-    "status.pending":"Waiting to upload",
-    "status.sent":"Received",
-    "status.duplicate":"Received (duplicate)",
+    "status.label":"Filter by status",
+    "status.all":"All",
+    "status.pending":"Waiting",
+    "status.sent":"Sent",
     "status.rejected":"Not accepted",
     "empty.noneTitle":"No records yet",
     "empty.noMatchTitle":"No records match the filters",
-    "empty.noneBody":"Records appear here after you open a plugin page or run a plugin command.",
+    "empty.noneBody":"Install a plugin and use it once in a session. It will show up here.",
     "empty.noMatchBody":"Adjust the search or status filter.",
     "empty.clear":"Clear filters",
     "table.label":"Usage records on this device",
@@ -255,14 +236,8 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "table.action":"Action",
     "table.status":"Status",
     "page.label":"HanaMesh usage",
-    "page.breadcrumbLabel":"Location",
-    "page.eyebrow":"USAGE / ACTIVITY",
-    "page.title":"Your records, your call.",
-    "page.subtitle":"Local summary and upload status. Account binding, data sharing and model connections are managed separately.",
     "page.refresh":"Refresh",
-    "page.navigationError":"The account and device page isn't available. Make sure HanaMesh Core is enabled, or manage data sharing in Settings → HanaMesh.",
     "page.diagnostics":"Diagnostics",
-    "page.footer":"HanaMesh · Let every use bloom.",
     "nav.label":"Usage",
     "settings.label":"HanaMesh usage",
     "resend.label":"Re-send usage records",
@@ -471,12 +446,12 @@ function uploadText(row:UsageRecordRow,note?:string):string {
   if(row.upload==='rejected')return t(hostRejection(row.code)?'upload.rejectedResend':'upload.rejected',{reason:usageReason(row.code)});
   return row.code?t('upload.pendingReason',{reason:usageReason(row.code)}):t('upload.pending');
 }
-function outboxText(snapshot:UsageRecordsSnapshot):string {
+/** Outbox states that need words beyond the one-line summary (no server, paused, retrying with a reason). */
+function outboxNotice(snapshot:UsageRecordsSnapshot):string|null {
   const o=snapshot.outbox;
   if(o.state==='offline')return t('outbox.offline');
   if(o.state==='unconfirmed')return t('outbox.unconfirmed');
-  const counts=t('outbox.counts',{received:o.sent+o.duplicate,pending:o.pending,rejected:o.rejected});
-  return o.lastError?counts+t('outbox.last',{reason:usageReason(o.lastError)}):counts;
+  return o.lastError?t('outbox.last',{reason:usageReason(o.lastError)}):null;
 }
 function withdrawalText(w:WithdrawalSnapshot):string {
   if(w.state==='sent')return t('withdrawal.sent',{count:w.deletedEvents??0});
@@ -515,21 +490,27 @@ async function fetchRemoteRecords(signal:AbortSignal):Promise<RemoteView> {
   return {state:value.state as RemoteView['state'],total:Number.isSafeInteger(value.total)?value.total as number:null,code:typeof value.code==='string'?value.code:null,notes};
 }
 const localTime=(iso:string)=>{const date=new Date(iso);return Number.isNaN(date.getTime())?iso:date.toLocaleString(language());};
+const clockTime=(iso:string)=>{const date=new Date(iso);return Number.isNaN(date.getTime())?iso:date.toLocaleTimeString(language(),{hour:'2-digit',minute:'2-digit'});};
 
-/** The person's view of their usage records. Reading never collects, uploads or resends anything. */
+/** Status filter chips of the records table; "sent" covers the server's first receipt and its duplicate receipt. */
+export const usageStatusFilters=['all','sent','pending','rejected'] as const;
 /** Filter only the already-read local page. Unknown uploads never become successes. */
 export function visibleUsageRows(rows:readonly UsageRecordRow[],query:string,status:string):UsageRecordRow[] {
   const needle=query.trim().toLocaleLowerCase();
-  return rows.filter(row=>(status==='all'||row.upload===status)&&(!needle||[row.hanaRef,actionLabel(row.action),row.eventId].some(value=>value.toLocaleLowerCase().includes(needle))));
+  return rows.filter(row=>(status==='all'||row.upload===status||(status==='sent'&&row.upload==='duplicate'))&&(!needle||[row.hanaRef,actionLabel(row.action),row.eventId].some(value=>value.toLocaleLowerCase().includes(needle))));
 }
-export function UsageRecords({revision=0,onManageConsent}:{revision?:number;onManageConsent?:()=>void}) {
+/** Core's owner contract for HanaMesh page tabs (structural subset; Core owns consent and its review dialog). */
+export interface UsageTabOwner {requestConsent?(state:'granted'|'withheld'):Promise<boolean>}
+/** The person's view of their usage records. Reading never collects, uploads or resends anything. */
+export function UsageRecords({revision=0,requestConsent,onChanged}:{revision?:number;requestConsent?:UsageTabOwner['requestConsent'];onChanged?:()=>void}) {
   useLocale();
   const [snapshot,setSnapshot]=useState<UsageRecordsSnapshot|null>(null);
   const [error,setError]=useState<string|null>(null);
   const [remote,setRemote]=useState<RemoteView|null>(null);
   const [remoteBusy,setRemoteBusy]=useState(false);
+  const [consentBusy,setConsentBusy]=useState(false);
   const [query,setQuery]=useState('');
-  const [status,setStatus]=useState('all');
+  const [status,setStatus]=useState<typeof usageStatusFilters[number]>('all');
   const remoteRequest=useRef<AbortController|null>(null);
   useEffect(()=>()=>remoteRequest.current?.abort(),[]);
   useEffect(()=>{
@@ -546,75 +527,75 @@ export function UsageRecords({revision=0,onManageConsent}:{revision?:number;onMa
   }
   if(error!==null)return h('p',{role:'alert','data-hanamesh-usage-records':'unavailable'},t('records.unavailable'));
   if(snapshot===null)return h('p',{role:'status','data-hanamesh-usage-records':'loading'},t('common.loading'));
-  const consentLine=snapshot.core!=='present'
-    ?t('consent.noCore')
-    :snapshot.consent==='granted'
-      ?t('consent.granted')
-      :t('consent.withheld');
+  const granted=snapshot.consent==='granted';
+  // Core owns consent: the switch asks Core (its own review dialog) and re-reads after a confirmed change.
+  const canSwitch=snapshot.core==='present'&&typeof requestConsent==='function'&&!consentBusy;
+  const toggle=async()=>{
+    if(!canSwitch)return;setConsentBusy(true);
+    try{if(await requestConsent!(granted?'withheld':'granted'))onChanged?.();}finally{setConsentBusy(false);}
+  };
   const rows=visibleUsageRows(snapshot.rows,query,status);
-  return h('div',{'data-hanamesh-usage-records':'ready',className:'hm-usage-card'},
-    h('h2',null,t('records.title')),
-    h('details',{className:'hm-usage-status-details'},h('summary',null,t('records.details')),
-    h('p',{'data-hanamesh-usage-consent':snapshot.consent},consentLine),
-    h('p',{'data-hanamesh-usage-outbox':snapshot.outbox.state},outboxText(snapshot)),
-    snapshot.outbox.state==='backoff'&&snapshot.outbox.nextAttemptAt!==null
-      ?h('p',{role:'status','data-hanamesh-usage-retry':snapshot.outbox.nextAttemptAt},t('records.nextRetry'),h('time',{dateTime:snapshot.outbox.nextAttemptAt},localTime(snapshot.outbox.nextAttemptAt))):null,
+  const o=snapshot.outbox;
+  const notice=outboxNotice(snapshot);
+  return h('div',{'data-hanamesh-usage-records':'ready',className:'hm-usage-stack'},
+    h('section',{className:'hm-usage-card hm-usage-switch'},
+      h('div',null,h('h2',{id:'hm-usage-switch-title'},t('switch.title')),h('p',null,snapshot.core!=='present'?t('consent.noCore'):requestConsent?t('switch.body'):t('switch.elsewhere'))),
+      h('button',{type:'button',role:'switch','aria-checked':granted,'aria-labelledby':'hm-usage-switch-title','data-hanamesh-usage-consent':snapshot.consent,disabled:!canSwitch,onClick:()=>void toggle(),className:'hm-usage-toggle'},h('span',{'aria-hidden':true}))),
     snapshot.withdrawal?h('p',{role:'status','data-hanamesh-usage-withdrawal':snapshot.withdrawal.state},withdrawalText(snapshot.withdrawal)):null,
-    snapshot.inventory?.lastError?h('p',{role:'alert','data-hanamesh-usage-inventory':snapshot.inventory.lastError},t('inventory.error',{reason:usageReason(snapshot.inventory.lastError),kind:snapshot.inventory.failureKind?t('inventory.kind',{kind:snapshot.inventory.failureKind}):''})):null,
-    snapshot.inventory&&snapshot.inventory.skipped.length>0?h('div',{'data-hanamesh-usage-skipped':String(snapshot.inventory.skipped.length)},
-      h('p',null,t('inventory.skipped',{count:snapshot.inventory.skipped.length})),
-      h('ul',null,...snapshot.inventory.skipped.map(row=>h('li',{key:`${row.name}:${row.reason}`},t('inventory.skippedRow',{name:row.name??t('inventory.noName'),reason:known('skip',row.reason)??row.reason}))))):null,
-    snapshot.filtered&&(snapshot.filtered.commands>0||snapshot.filtered.pages>0)?h('p',{'data-hanamesh-usage-filtered':'true'},t('filtered',{commands:snapshot.filtered.commands,pages:snapshot.filtered.pages})):null,
-    h('p',null,t('withdraw.howto')),
-    h('div',null,
-      h('button',{type:'button',disabled:remoteBusy,onClick:checkRemote},remoteBusy?t('remote.checking'):t('remote.check')),
-      remote===null?null:h('span',{role:'status','data-hanamesh-usage-remote':remote.state},
-        remote.state==='available'?t('remote.available',{total:remote.total??0})
-          :remote.state==='offline'?t('remote.offline'):t('remote.unknown',{reason:usageReason(remote.code)})))),
-    snapshot.consent!=='granted'
-      ?h('div',{className:'hm-usage-empty'},h('span',{className:'hm-usage-empty-icon','aria-hidden':true}),h('b',null,t('empty.offTitle')),h('p',null,t('empty.offBody')),onManageConsent?h('button',{type:'button',onClick:onManageConsent},t('empty.manageConsent')):null)
-      :h('div',null,
-        h('div',{className:'hm-usage-metrics','aria-label':t('metrics.label')},
-          ...[[t('metrics.local'),snapshot.total],[t('metrics.pending'),snapshot.outbox.pending],[t('metrics.received'),snapshot.outbox.sent+snapshot.outbox.duplicate]].map(([label,value])=>h('div',{key:label},h('span',null,label),h('strong',null,value)))),
+    !granted
+      ?h('section',{className:'hm-usage-card hm-usage-empty'},h('b',null,t('empty.offTitle')),h('p',null,t('empty.offBody')))
+      :h('section',{className:'hm-usage-card'},
+        h('div',{className:'hm-usage-head'},
+          h('h2',{'data-hanamesh-usage-outbox':o.state},t('summary',{total:snapshot.total,sent:o.sent+o.duplicate,pending:o.pending,rejected:o.rejected})),
+          h('span',{className:'hm-usage-muted'},o.lastUploadAt?t('lastUpload',{time:clockTime(o.lastUploadAt)})+' · ':'',onChanged?h('button',{type:'button',className:'hm-usage-link',onClick:onChanged},t('page.refresh')):null)),
+        notice?h('p',{role:'status',className:'hm-usage-notice'},notice):null,
+        o.state==='backoff'&&o.nextAttemptAt!==null
+          ?h('p',{role:'status','data-hanamesh-usage-retry':o.nextAttemptAt},t('records.nextRetry'),h('time',{dateTime:o.nextAttemptAt},localTime(o.nextAttemptAt))):null,
+        snapshot.inventory?.lastError?h('p',{role:'alert','data-hanamesh-usage-inventory':snapshot.inventory.lastError},t('inventory.error',{reason:usageReason(snapshot.inventory.lastError),kind:snapshot.inventory.failureKind?t('inventory.kind',{kind:snapshot.inventory.failureKind}):''})):null,
         h('div',{className:'hm-usage-toolbar'},
-          h('input',{type:'search','aria-label':t('search.label'),placeholder:t('search.placeholder'),value:query,onChange:(event:{currentTarget:{value:string}})=>setQuery(event.currentTarget.value)}),
-          h('select',{'aria-label':t('status.label'),value:status,onChange:(event:{currentTarget:{value:string}})=>setStatus(event.currentTarget.value)},...(['all','pending','sent','duplicate','rejected'] as const).map(value=>h('option',{key:value,value},t(`status.${value}`))))),
+          h('div',{role:'group','aria-label':t('status.label'),className:'hm-usage-chips'},...usageStatusFilters.map(value=>h('button',{key:value,type:'button','aria-pressed':status===value,onClick:()=>setStatus(value)},t(`status.${value}`)))),
+          h('input',{type:'search','aria-label':t('search.label'),placeholder:t('search.placeholder'),value:query,onChange:(event:{currentTarget:{value:string}})=>setQuery(event.currentTarget.value)})),
         rows.length===0?h('div',{className:'hm-usage-empty'},h('b',null,snapshot.rows.length===0?t('empty.noneTitle'):t('empty.noMatchTitle')),h('p',null,snapshot.rows.length===0?t('empty.noneBody'):t('empty.noMatchBody')),query||status!=='all'?h('button',{type:'button',onClick:()=>{setQuery('');setStatus('all');}},t('empty.clear')):null)
         :h('div',{className:'hm-usage-table'},h('table',{'aria-label':t('table.label')},
-        h('thead',null,h('tr',null,h('th',null,t('table.time')),h('th',null,t('table.plugin')),h('th',null,t('table.action')),h('th',null,t('table.status')))),
-        h('tbody',null,...rows.map(row=>h('tr',{key:row.eventId,'data-hanamesh-usage-row':row.upload},
-          h('td',null,localTime(row.occurredAt)),h('td',null,row.hanaRef),h('td',null,actionLabel(row.action)),h('td',null,uploadText(row,remote?.notes[row.eventId])))))))),
+          h('thead',null,h('tr',null,h('th',null,t('table.time')),h('th',null,t('table.plugin')),h('th',null,t('table.action')),h('th',null,t('table.status')))),
+          h('tbody',null,...rows.map(row=>h('tr',{key:row.eventId,'data-hanamesh-usage-row':row.upload},
+            h('td',null,localTime(row.occurredAt)),h('td',null,row.hanaRef),h('td',null,actionLabel(row.action)),h('td',{className:`hm-usage-status-${row.upload}`},uploadText(row,remote?.notes[row.eventId]))))))),
+        h('p',{className:'hm-usage-muted'},t('reasons.footnote'))),
+    h('details',{className:'hm-usage-card'},h('summary',null,t('page.diagnostics')),
+      snapshot.inventory&&snapshot.inventory.skipped.length>0?h('div',{'data-hanamesh-usage-skipped':String(snapshot.inventory.skipped.length)},
+        h('p',null,t('inventory.skipped',{count:snapshot.inventory.skipped.length})),
+        h('ul',null,...snapshot.inventory.skipped.map(row=>h('li',{key:`${row.name}:${row.reason}`},t('inventory.skippedRow',{name:row.name??t('inventory.noName'),reason:known('skip',row.reason)??row.reason}))))):null,
+      snapshot.filtered&&(snapshot.filtered.commands>0||snapshot.filtered.pages>0)?h('p',{'data-hanamesh-usage-filtered':'true'},t('filtered',{commands:snapshot.filtered.commands,pages:snapshot.filtered.pages})):null,
+      h('div',null,
+        h('button',{type:'button',disabled:remoteBusy,onClick:checkRemote},remoteBusy?t('remote.checking'):t('remote.check')),
+        remote===null?null:h('span',{role:'status','data-hanamesh-usage-remote':remote.state},
+          remote.state==='available'?t('remote.available',{total:remote.total??0})
+            :remote.state==='offline'?t('remote.offline'):t('remote.unknown',{reason:usageReason(remote.code)}))),
+      h(UsageResendPanel,{revision})),
   );
 }
 
 
-const usageIconAsset='data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMCIgaGVpZ2h0PSIyMCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9ImN1cnJlbnRDb2xvciIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIGNsYXNzPSJsdWNpZGUgbHVjaWRlLWFjdGl2aXR5IiBhcmlhLWhpZGRlbj0idHJ1ZSI+PHBhdGggZD0iTTIyIDEyaC0yLjQ4YTIgMiAwIDAgMC0xLjkzIDEuNDZsLTIuMzUgOC4zNmEuMjUuMjUgMCAwIDEtLjQ4IDBMOS4yNCAyLjE4YS4yNS4yNSAwIDAgMC0uNDggMGwtMi4zNSA4LjM2QTIgMiAwIDAgMSA0LjQ5IDEySDIiPjwvcGF0aD48L3N2Zz4=';
-function UsagePanelIcon({size=20}:{size?:number}){return h('span',{'aria-hidden':true,style:{display:'block',width:size,height:size,background:'currentColor',maskImage:`url(${usageIconAsset})`,maskSize:'contain',maskRepeat:'no-repeat'}});}
 const usagePageStyles=`
-.hm-usage-page{box-sizing:border-box;min-width:0;max-width:1360px;margin:0 auto;padding:36px 38px;color:var(--dsw-alias-label-primary,CanvasText);font:14px/1.55 var(--dsw-font-family,system-ui);height:100%;overflow:auto;background:var(--dsw-alias-bg-base,Canvas)}
-.hm-usage-page *{box-sizing:border-box}.hm-usage-page>header{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:28px}.hm-usage-page h1{font-size:32px;line-height:1.25;letter-spacing:-.025em;margin:0}.hm-usage-page h2{font-size:17px;margin:0 0 18px}.hm-usage-eyebrow{font-size:11px;letter-spacing:.16em;font-weight:700;color:var(--dsw-alias-brand-primary);margin-bottom:10px}
-.hm-usage-breadcrumb{font-size:12px;color:var(--dsw-alias-label-tertiary);margin-bottom:24px}.hm-usage-page p{color:var(--dsw-alias-label-secondary);line-height:1.7}.hm-usage-page button,.hm-usage-page input,.hm-usage-page select{font:inherit;color:inherit;min-height:44px;max-width:100%;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-3);padding:10px 14px}.hm-usage-page button{cursor:pointer}.hm-usage-page button:disabled{opacity:.5;cursor:default}.hm-usage-page :focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:3px}
-.hm-usage-card{padding:22px;border:1px solid var(--dsw-alias-border-l1);border-radius:18px;background:var(--dsw-alias-bg-layer-2);min-width:0}.hm-usage-empty{padding:42px 12px;text-align:center;display:grid;justify-items:center;gap:10px}.hm-usage-empty p{max-width:540px;font-size:12px;margin:0 0 8px}.hm-usage-empty-icon{width:30px;height:30px;display:block;background:var(--dsw-alias-state-business-primary);mask:var(--hm-usage-icon) center/contain no-repeat}
-.hm-usage-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:22px 0}.hm-usage-metrics>div{padding:17px 20px;border:1px solid var(--dsw-alias-border-l1);border-radius:14px;background:var(--dsw-alias-bg-layer-1)}.hm-usage-metrics span{font-size:12px;color:var(--dsw-alias-label-secondary)}.hm-usage-metrics strong{display:block;font:28px/1.5 var(--dsh-font-family-code-default,monospace);margin-top:8px}
-.hm-usage-toolbar{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:20px}.hm-usage-toolbar input{flex:1;min-width:160px}.hm-usage-table{overflow:auto}.hm-usage-page table{border-collapse:collapse;width:100%;font-size:12px}.hm-usage-page th{text-align:left;color:var(--dsw-alias-label-tertiary);font-weight:500;background:var(--dsw-alias-bg-layer-1)}.hm-usage-page th,.hm-usage-page td{padding:15px 12px;border-bottom:1px solid var(--dsw-alias-border-l1);overflow-wrap:anywhere}.hm-usage-page details{border:1px solid var(--dsw-alias-border-l1);border-radius:12px;padding:14px;margin-top:20px}.hm-usage-page summary{cursor:pointer;min-height:28px}.hm-usage-page footer{margin-top:26px;font-size:11px;color:var(--dsw-alias-label-tertiary)}
-@media(max-width:640px){.hm-usage-page{padding:24px 18px}.hm-usage-page h1{font-size:26px}.hm-usage-card{padding:18px}.hm-usage-page>header{align-items:flex-start;flex-wrap:wrap}.hm-usage-metrics{grid-template-columns:1fr}.hm-usage-toolbar>*{width:100%}.hm-usage-page th,.hm-usage-page td{padding:10px 8px}}
-.hm-usage-page{--hm-usage-icon:url("${usageIconAsset}")}`;
+.hm-usage-page{box-sizing:border-box;min-width:0;color:var(--dsw-alias-label-primary,CanvasText);font:14px/1.55 var(--dsw-font-family,system-ui)}
+.hm-usage-page *{box-sizing:border-box}.hm-usage-page h2{font-size:15px;margin:0}.hm-usage-page p{margin:4px 0 0;color:var(--dsw-alias-label-secondary,CanvasText)}.hm-usage-stack{display:flex;flex-direction:column;gap:12px}
+.hm-usage-page button,.hm-usage-page input{font:inherit;color:inherit;max-width:100%;border:1px solid var(--dsw-alias-border-l2,#8993a5);border-radius:10px;background:var(--dsw-alias-bg-layer-2,Canvas);padding:6px 12px}.hm-usage-page button{cursor:pointer}.hm-usage-page button:disabled{opacity:.5;cursor:default}.hm-usage-page :focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#0891b2);outline-offset:2px}
+.hm-usage-card{padding:16px 20px;border:1px solid var(--dsw-alias-border-l1,#8993a5);border-radius:14px;background:var(--dsw-alias-bg-layer-2,Canvas);min-width:0}.hm-usage-switch{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.hm-usage-page .hm-usage-toggle{flex:none;position:relative;width:40px;height:22px;padding:0;border-radius:999px;border:0;background:var(--dsw-alias-border-l2,#8993a5)}.hm-usage-toggle span{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--dsw-alias-bg-base,Canvas);transition:left .15s}.hm-usage-page .hm-usage-toggle[aria-checked=true]{background:var(--dsw-alias-brand-primary,#0891b2)}.hm-usage-toggle[aria-checked=true] span{left:21px}
+.hm-usage-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}.hm-usage-muted{font-size:12px;color:var(--dsw-alias-label-tertiary,CanvasText)}.hm-usage-notice{font-size:13px}
+.hm-usage-toolbar{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:12px 0}.hm-usage-chips{display:flex;gap:6px;flex-wrap:wrap}.hm-usage-page .hm-usage-chips button{border-radius:999px;padding:3px 12px;font-size:13px;background:transparent}.hm-usage-page .hm-usage-chips button[aria-pressed=true]{border-color:var(--dsw-alias-brand-primary,#0891b2);color:var(--dsw-alias-brand-primary,#0891b2)}.hm-usage-toolbar input{min-width:180px}
+.hm-usage-table{overflow:auto}.hm-usage-page table{border-collapse:collapse;width:100%;font-size:13px}.hm-usage-page th{text-align:left;color:var(--dsw-alias-label-tertiary,CanvasText);font-weight:500;background:var(--dsw-alias-bg-layer-1,Canvas)}.hm-usage-page th,.hm-usage-page td{padding:10px 12px;border-bottom:1px solid var(--dsw-alias-border-l1,#8993a5);overflow-wrap:anywhere}.hm-usage-status-sent,.hm-usage-status-duplicate{color:var(--dsw-alias-state-success-primary,#16a34a)}
+.hm-usage-page .hm-usage-link{border:0;background:transparent;padding:0 2px;color:var(--dsw-alias-brand-primary,#0891b2)}
+.hm-usage-empty{padding:28px 12px;text-align:center;display:grid;justify-items:center;gap:6px}.hm-usage-page details summary{cursor:pointer}.hm-usage-page details[open] summary{margin-bottom:10px}
+@media(max-width:640px){.hm-usage-card{padding:14px}.hm-usage-toolbar input{width:100%}.hm-usage-page th,.hm-usage-page td{padding:8px 6px}}`;
 
-/** Settings section and keyed main page share the same authoritative records. */
-export function UsagePanel({onManageConsent}:{onManageConsent?:()=>void}={}) {
+/** HanaMesh page tab (Core passes its owner props) and DSH Settings section share the same authoritative records. */
+export function UsagePanel({requestConsent}:UsageTabOwner={}) {
   useLocale();
   const [revision,setRevision]=useState(0);
-  const [navigationError,setNavigationError]=useState(false);
-  const manage=onManageConsent?()=>{try{onManageConsent();setNavigationError(false);}catch{setNavigationError(true);}}:undefined;
   return h('section',{'aria-label':t('page.label'),className:'hm-usage-page',lang:language()},
     h('style',null,usagePageStyles),
-    h('nav',{'aria-label':t('page.breadcrumbLabel'),className:'hm-usage-breadcrumb'},t('page.label')),
-    h('header',null,h('div',null,h('div',{className:'hm-usage-eyebrow'},t('page.eyebrow')),h('h1',null,t('page.title')),h('p',null,t('page.subtitle'))),h('button',{type:'button',onClick:()=>setRevision(value=>value+1)},t('page.refresh'))),
-    navigationError?h('p',{role:'alert'},t('page.navigationError')):null,
-    h(UsageRecords,{revision,...(manage?{onManageConsent:manage}:{})}),
-    h('details',null,h('summary',null,t('page.diagnostics')),
-      h(UsageResendPanel,{revision})),
-    h('footer',null,t('page.footer')),
+    h(UsageRecords,{revision,...(typeof requestConsent==='function'?{requestConsent}:{}),onChanged:()=>setRevision(value=>value+1)}),
   );
 }
 
@@ -706,11 +687,8 @@ export async function apply(ctx:ClientContext):Promise<void> {
     pagesContext=scoped;
     scoped.effect(()=>()=>{if(pagesContext===scoped)pagesContext=null;});
     scoped.slots.inject('settings.section',()=>scoped.slots.register({name:'settings.section',id:'hanamesh-usage',order:80,label:()=>t('settings.label')},UsagePanel));
-    // Optional feature scope: the immediate Usage observer never waits on layout.
-    // Keys are documented public navigation seats, not Session identities.
-    scoped.inject(['layout'],page=>{
-      page.slots.inject('main',()=>page.slots.register({name:'main',key:'hanamesh-usage',order:12,label:()=>t('nav.label')},()=>h<{onManageConsent?:()=>void}>(UsagePanel,{onManageConsent:()=>page.layout!.selectPanel('hanamesh-account')})));
-      page.slots.inject('sidebar.panellist',()=>page.slots.register({name:'sidebar.panellist',id:'hanamesh-usage',order:-10,label:()=>t('nav.label')},UsagePanelIcon));
-    });
+    // One HanaMesh entry (owner 12-02): the records are the `usage` tab of Core's HanaMesh page, not a sidebar entry of their own.
+    // The label is read when Core lists its tabs, so it follows the DSH language.
+    scoped.slots.inject('hanamesh.tab',()=>scoped.slots.register({name:'hanamesh.tab',id:'usage',order:20,get label(){return t('nav.label');}},UsagePanel));
   });
 }

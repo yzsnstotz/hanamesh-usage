@@ -154,7 +154,7 @@ test('settings endpoint 404 explains the old backend and displays the actual nex
     const visible=text(h.tree);
     assert.match(visible,/后端版本过旧，缺上报设置接口/);
     assert.match(visible,/升级后端后自动重试/);
-    assert.match(visible,/等待上报 3 条/);
+    assert.match(visible,/等待 3/);
     assert.match(visible,/下次自动重试/);
     const retry=nodes(h.tree).find(node=>node.type==='time'&&node.props.dateTime===nextAttemptAt);
     assert(retry,'the server-projected nextAttemptAt must survive parsing and reach the visible time element');
@@ -341,16 +341,16 @@ test('VCLIENT12 Usage Settings shows the records natively (no iframe), with reas
   h.render(h.api.UsagePanel); await h.settle();
   assert.equal(nodes(h.tree).filter(node => node.type === 'iframe').length, 0);
   const all = text(h.tree);
-  assert.match(all, /HanaMesh 使用记录/); assert.match(all, /已同意/);
-  assert.match(all, /服务端已收到 1 条，等待上报 1 条，未被接收 1 条/);
+  assert.match(all, /记录使用情况/);
+  assert.match(all, /本机 3 条 · 已上报 1 · 等待 1 · 未被接收 1/);
   assert.match(all, /dsh-no-long-sit/); assert.match(all, /使用/); assert.match(all, /打开/); assert.match(all, /安装/);
   assert.match(all, /未被接收：该插件不在 HanaMesh 目录里/);
-  assert.match(all, /关闭「数据授权」/);
-  assert.match(all, /服务端已收到 · 官方插件 · 不计积分/, 'host note read automatically once consent is on');
+  assert.match(all, /没被接收的原因：超过 30 天的记录服务器不再收/);
+  assert.match(all, /已上报 · 官方插件不计积分/, 'host note read automatically once consent is on');
   assert.match(all, /服务端回了 HTTP 502/);assert.match(all, /插件清单：读取 DSH 插件管理服务出错（TypeError）/);
   assert.match(all, /有 1 个已装插件这次没能读取，已跳过[\s\S]*dsh-jumpserver：和当前 DSH 版本不兼容/);assert.match(all, /已忽略 2 次命令、1 次页面打开/);
   assert(!nodes(h.tree).some(node=>node.type==='textarea'));
-  assert.equal(nodes(h.tree).filter(node=>node.type==='select'&&node.props['aria-label']==='上传状态').length,1);assert.equal(nodes(h.tree).filter(node=>node.type==='details').length>=2,true);
+  assert.deepEqual(nodes(nodes(h.tree).find(node=>node.props.role==='group'&&node.props['aria-label']==='按状态筛选')).filter(node=>node.type==='button').map(text),['全部','已上报','等待上报','未被接收']);assert.equal(nodes(h.tree).filter(node=>node.type==='details').length,1);
   assert.equal(calls.filter(call => call.init?.method === 'POST').length, 0, 'reading the panel never writes');
   click(h, /查看服务端记录数/); await h.settle();
   assert.match(text(h.tree), /服务端有本设备的原始记录 4 条/);
@@ -383,31 +383,31 @@ test('VCLIENT12-en the Usage page follows the DSH language: English with no Chin
   h.render(h.api.UsagePanel); await h.settle();
   const all = text(h.tree);
   assert.doesNotMatch(all.replace(/\.hm-usage[\s\S]*?\}\s/g, ''), /[一-鿿]/, 'no hard-coded Chinese remains on the English page');
-  assert.match(all, /HanaMesh usage/); assert.match(all, /Usage on this device/); assert.match(all, /Allowed: records the plugins you install, open and use/);
-  assert.match(all, /Received by server: 1\. Waiting to upload: 1\. Not accepted: 1\./);
+  assert.match(all, /Record usage/);
+  assert.match(all, /3 on this computer · 1 sent · 1 waiting · 1 not accepted/);
   assert.match(all, /Not accepted: This plugin isn't in the HanaMesh catalog/);
-  assert.match(all, /Received by server · Official plugin · no points/);
+  assert.match(all, /Sent · official plugins earn no points/);
   assert.match(all, /The server replied HTTP 502/);
   assert.match(all, /1 installed plugin\(s\) couldn't be read this time[\s\S]*dsh-jumpserver: Not compatible with this DSH version/);
   assert.match(all, /Ignored 2 command\(s\) and 1 page open\(s\)/);
-  assert.equal(nodes(h.tree).filter(node => node.type === 'select' && node.props['aria-label'] === 'Upload status').length, 1);
+  assert.equal(nodes(h.tree).filter(node => node.props.role === 'group' && node.props['aria-label'] === 'Filter by status').length, 1);
   assert.match(all, /Diagnostics/); assert.match(all, /Re-send selected records/);
   const row = nodes(h.tree).find(node => node.props['data-hanamesh-usage-row'] === 'sent');
   assert.equal(text(row.children[0]), new Date('2026-10-15T01:00:00.000Z').toLocaleString('en'));
   face.switchTo('zh'); await h.settle();
-  assert.match(text(h.tree), /本机使用记录/, 'switching the DSH language re-renders the open page');
+  assert.match(text(h.tree), /记录使用情况/, 'switching the DSH language re-renders the open page');
   h.dispose();
 });
-test('Usage registers its sidebar and settings labels as functions so they follow the DSH language', async () => {
+test('Usage tab and settings labels follow the DSH language', async () => {
   const { h } = enabledClient();
   const face = fakeLocale('en');
   const entries = await withLocale(h, face);
-  const labels = () => Object.fromEntries(entries.filter(entry => typeof entry.label === 'function').map(entry => [`${entry.name}:${entry.id ?? entry.key}`, entry.label()]));
-  assert.deepEqual(labels(), { 'settings.section:hanamesh-usage': 'HanaMesh usage', 'main:hanamesh-usage': 'Usage', 'sidebar.panellist:hanamesh-usage': 'Usage' });
+  const labels = () => Object.fromEntries(entries.map(entry => [`${entry.name}:${entry.id ?? entry.key}`, typeof entry.label === 'function' ? entry.label() : entry.label]));
+  assert.deepEqual(labels(), { 'settings.section:hanamesh-usage': 'HanaMesh usage', 'hanamesh.tab:usage': 'Usage' });
   face.switchTo('zh');
-  assert.deepEqual(labels(), { 'settings.section:hanamesh-usage': 'HanaMesh 使用记录', 'main:hanamesh-usage': '使用记录', 'sidebar.panellist:hanamesh-usage': '使用记录' });
+  assert.deepEqual(labels(), { 'settings.section:hanamesh-usage': 'HanaMesh 使用记录', 'hanamesh.tab:usage': '使用记录' });
   face.switchTo('ja');
-  assert.equal(labels()['main:hanamesh-usage'], 'Usage', 'languages without a Usage dictionary fall back to English like DSH');
+  assert.equal(labels()['hanamesh.tab:usage'], 'Usage', 'languages without a Usage dictionary fall back to English like DSH');
 });
 
 test('VCLIENT13 editor stays hidden until capability resolves and aborts capability work on disposal', async () => {
@@ -455,7 +455,36 @@ test('CL1 record filters change only displayed rows and reset restores the local
   const search=nodes(h.tree).find(node=>node.type==='input'&&node.props['aria-label']==='搜索使用记录');
   search.props.onChange({currentTarget:{value:'not in these records'}});h.render();assert.equal(visible().length,0);
   assert.match(text(h.tree),/没有符合筛选条件/);click(h,/清空筛选/);h.render();assert.equal(visible().length,3);
-  nodes(h.tree).find(node=>node.type==='select'&&node.props['aria-label']==='上传状态').props.onChange({currentTarget:{value:'pending'}});h.render();
+  click(h,/^等待上报$/);h.render();
   assert.equal(visible().length,1);assert.equal(visible()[0].props['data-hanamesh-usage-row'],'pending');
+  click(h,/^已上报$/);h.render();assert.deepEqual(visible().map(row=>row.props['data-hanamesh-usage-row']),['sent']);
   assert.equal(calls.filter(call=>call.init?.method==='POST').length,0);h.dispose();
+});
+
+test('CXI1 the records switch asks Core (owner requestConsent) and re-reads only after a confirmed change; without Core\'s owner it is read-only', async () => {
+  let consent = 'withheld';const asked = [];let answer = true;
+  const h = materialize(async (path, init) => {
+    assert.equal(init.method, 'GET', 'Usage never writes consent itself');
+    if (path === 'api/hanamesh/usage/panel') return json({ ...panelFixture, consent });
+    return json({ state: 'unknown', total: null, code: 'REMOTE_UNAVAILABLE', events: [] });
+  });
+  const requestConsent = async state => {asked.push(state);if (answer) consent = state;return answer;};
+  const switchNode = () => nodes(h.tree).find(node => node.props.role === 'switch');
+  try {
+    h.render(function Tab() {return { type: h.api.UsagePanel, props: { requestConsent }, children: [] };});await h.settle();
+    assert.equal(switchNode().props['aria-checked'], false);assert.equal(switchNode().props.disabled, false);
+    assert.match(text(h.tree), /使用记录已关闭.*关闭期间不记录、不累计积分/);
+    assert(!nodes(h.tree).some(node => node.props['data-hanamesh-usage-row']), 'no records table while recording is off');
+    answer = false;switchNode().props.onClick();await h.settle();
+    assert.deepEqual(asked, ['granted']);assert.equal(switchNode().props['aria-checked'], false, 'a cancelled or unconfirmed change keeps the switch');
+    answer = true;switchNode().props.onClick();await h.settle();
+    assert.deepEqual(asked, ['granted', 'granted']);assert.equal(switchNode().props['aria-checked'], true);
+    assert.match(text(h.tree), /本机 3 条 · 已上报 1/);
+    switchNode().props.onClick();await h.settle();assert.deepEqual(asked, ['granted', 'granted', 'withheld']);
+  } finally {h.dispose();}
+  const settings = materialize(async (path) => path === 'api/hanamesh/usage/panel' ? json({ ...panelFixture, consent: 'withheld' }) : json({ state: 'unknown', total: null, code: null, events: [] }));
+  settings.render(settings.api.UsagePanel);await settings.settle();
+  assert.equal(nodes(settings.tree).find(node => node.props.role === 'switch').props.disabled, true);
+  assert.match(text(settings.tree), /在 HanaMesh 页的「使用记录」里开启或关闭/);
+  settings.dispose();
 });

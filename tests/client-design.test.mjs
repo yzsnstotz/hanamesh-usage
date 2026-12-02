@@ -17,13 +17,12 @@ test('Usage filters the authoritative local page without synthesizing or mutatin
  assert.deepEqual(Array.from(api.visibleUsageRows(input,'docs','sent')),[]);
  assert.deepEqual(input,rows);
 });
-test('Usage main and sidebar share an id and consent navigation uses the public layout service',async()=>{
- const api=client(),entries=[],effects=[],selected=[];
- const ctx={layout:{selectPanel:id=>selected.push(id)},remote:{$mount:async()=>()=>{}},on:()=>()=>{},effect:fn=>{const result=fn();effects.push(result);return result;},inject(deps,run){run(this);return Promise.resolve();},slots:{inject(name,run){return run();},register(options,component){entries.push({options,component});return()=>{};}}};
+test('Usage is the usage tab of the one HanaMesh entry (no sidebar or main entry of its own) and keeps its Settings section',async()=>{
+ const api=client(),entries=[],effects=[];
+ const ctx={remote:{$mount:async()=>()=>{}},on:()=>()=>{},effect:fn=>{const result=fn();effects.push(result);return result;},inject(deps,run){run(this);return Promise.resolve();},slots:{inject(name,run){return run();},register(options,component){entries.push({options,component});return()=>{};}}};
  await api.apply(ctx);
- assert(entries.some(e=>e.options.name==='settings.section'&&e.options.id==='hanamesh-usage'));
- const main=entries.find(e=>e.options.name==='main'&&e.options.key==='hanamesh-usage');
- assert(main);assert.equal(main.options.key,'hanamesh-usage');assert(entries.some(e=>e.options.name==='sidebar.panellist'&&e.options.id===main.options.key));
- const page=main.component();assert.equal(page.type,api.UsagePanel);page.props.onManageConsent();
- assert.deepEqual(selected,['hanamesh-account']);
+ assert.deepEqual(entries.map(e=>e.options.name).sort(),['hanamesh.tab','settings.section']);
+ const tab=entries.find(e=>e.options.name==='hanamesh.tab');
+ assert.equal(tab.options.id,'usage');assert.equal(tab.options.order,20);assert.equal(typeof tab.options.label,'string','Core lists tabs with string labels');assert.equal(tab.options.label,'使用记录');
+ assert.equal(tab.component,api.UsagePanel);
 });
