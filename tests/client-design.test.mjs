@@ -12,16 +12,17 @@ const rows=[
 ];
 test('Usage filters the authoritative local page without synthesizing or mutating records',()=>{
  const api=client(),input=structuredClone(rows);
- assert.deepEqual(Array.from(api.visibleUsageRows(input,' NOTES ','all'),r=>r.eventId),['a','c']);
- assert.deepEqual(Array.from(api.visibleUsageRows(input,'','pending'),r=>r.eventId),['b']);
- assert.deepEqual(Array.from(api.visibleUsageRows(input,'docs','sent')),[]);
+ assert.deepEqual(Array.from(api.visibleUsageRows(input,'all'),r=>r.eventId),['a','b','c']);
+ assert.deepEqual(Array.from(api.visibleUsageRows(input,'pending'),r=>r.eventId),['b']);
+ assert.deepEqual(Array.from(api.visibleUsageRows(input,'sent'),r=>r.eventId),['a']);
+ assert.deepEqual(Array.from(api.visibleUsageRows(input,'rejected'),r=>r.eventId),['c']);
  assert.deepEqual(input,rows);
 });
-test('Usage is the usage tab of the one HanaMesh entry (no sidebar or main entry of its own) and keeps its Settings section',async()=>{
+test('Usage is only the usage tab of the one HanaMesh entry: no sidebar, main or Settings entry of its own',async()=>{
  const api=client(),entries=[],effects=[];
  const ctx={remote:{$mount:async()=>()=>{}},on:()=>()=>{},effect:fn=>{const result=fn();effects.push(result);return result;},inject(deps,run){run(this);return Promise.resolve();},slots:{inject(name,run){return run();},register(options,component){entries.push({options,component});return()=>{};}}};
  await api.apply(ctx);
- assert.deepEqual(entries.map(e=>e.options.name).sort(),['hanamesh.tab','settings.section']);
+ assert.deepEqual(entries.map(e=>e.options.name),['hanamesh.tab']);
  const tab=entries.find(e=>e.options.name==='hanamesh.tab');
  assert.equal(tab.options.id,'usage');assert.equal(tab.options.order,20);assert.equal(typeof tab.options.label,'string','Core lists tabs with string labels');assert.equal(tab.options.label,'使用记录');
  assert.equal(tab.component,api.UsagePanel);
