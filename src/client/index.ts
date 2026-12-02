@@ -42,7 +42,7 @@ interface HealthSnapshot {
   consent:'granted'|'withheld'|'unknown';core:'present'|'absent'|'incompatible';deviceId:string|null;
   outbox:{state:'idle'|'uploading'|'backoff'|'offline'|'stopped'|'unconfirmed';pending:number;sent:number;duplicate:number;rejected:number;lastUploadAt:string|null;nextAttemptAt:string|null;lastError:string|null};
   withdrawal:WithdrawalSnapshot|null;
-  inventory:{available:boolean;source:'plugin-manager'|'none';lastScanAt:string|null;lastError:string|null;failureKind:string|null;unreadable:number;detail:{package:string;serviceKey:string;methods:string[]}|null};
+  inventory:{available:boolean;source:'plugin-manager'|'none';lastScanAt:string|null;lastError:string|null;failureKind:string|null;skipped:{name:string|null;reason:string}[];detail:{package:string;serviceKey:string;methods:string[]}|null};
   filtered:{commands:number;pages:number};
 }
 export interface ResendEventsResult {
@@ -204,8 +204,19 @@ export interface UsageRecordsSnapshot {
   deviceId:string|null;consent:HealthSnapshot['consent'];core:HealthSnapshot['core'];total:number;
   outbox:{state:HealthSnapshot['outbox']['state'];pending:number;sent:number;duplicate:number;rejected:number;lastUploadAt:string|null;nextAttemptAt:string|null;lastError:string|null};
   withdrawal:WithdrawalSnapshot|null;rows:UsageRecordRow[];
-  inventory:{lastError:string|null;failureKind:string|null;unreadable:number}|null;filtered:{commands:number;pages:number}|null;
+  inventory:{lastError:string|null;failureKind:string|null;skipped:{name:string|null;reason:string}[]}|null;filtered:{commands:number;pages:number}|null;
 }
+/** Why a declared plugin was skipped (DSH ManagementError codes and Usage's own tokens); unknown tokens shown as-is. */
+const skipText:Record<string,string>={
+  'incompatible-version':'和当前 DSH 版本不兼容，DSH 没有加载它',
+  'not-bundle':'不是 DSH 能加载的插件包',
+  'unsupported-platform':'不支持这台电脑的系统',
+  'operation-error':'DSH 加载它时出错',
+  'load-error':'DSH 加载它时出错',
+  missing:'插件文件暂时读不到（可能正在安装或升级）',
+  'unknown-availability':'DSH 没有说明它的文件状态',
+  'invalid-version':'版本号无法识别',
+};
 const actionText:Record<UsageRecordRow['action'],string>={install:'安装',open:'打开',use:'使用',uninstall:'卸载'};
 /** Plain-language reasons. Unknown tokens are shown as-is rather than hidden. */
 const reasonText:Record<string,string>={
@@ -268,7 +279,7 @@ async function fetchUsageRecords(signal:AbortSignal):Promise<UsageRecordsSnapsho
     outbox:{state:o.state as HealthSnapshot['outbox']['state'],pending:Number(o.pending)||0,sent:Number(o.sent)||0,duplicate:Number(o.duplicate)||0,rejected:Number(o.rejected)||0,
       lastUploadAt:typeof o.lastUploadAt==='string'?o.lastUploadAt:null,nextAttemptAt:typeof o.nextAttemptAt==='string'?o.nextAttemptAt:null,lastError:typeof o.lastError==='string'?o.lastError:null},
     withdrawal:value.withdrawal,
-    inventory:object(value.inventory)?{lastError:typeof value.inventory.lastError==='string'?value.inventory.lastError:null,failureKind:typeof value.inventory.failureKind==='string'?value.inventory.failureKind:null,unreadable:Number(value.inventory.unreadable)||0}:null,
+    inventory:object(value.inventory)?{lastError:typeof value.inventory.lastError==='string'?value.inventory.lastError:null,failureKind:typeof value.inventory.failureKind==='string'?value.inventory.failureKind:null,skipped:Array.isArray(value.inventory.skipped)?value.inventory.skipped.filter(object).map(row=>({name:typeof row.name==='string'?row.name:null,reason:typeof row.reason==='string'?row.reason:'unknown'})):[]}:null,
     filtered:object(value.filtered)?{commands:Number(value.filtered.commands)||0,pages:Number(value.filtered.pages)||0}:null,
     rows:value.events.map(event=>({eventId:event.eventId as string,hanaRef:event.hanaRef as string,action:event.action as UsageRecordRow['action'],occurredAt:event.occurredAt as string,
       upload:(event.upload as {state:UsageRecordRow['upload']}).state,code:(event.upload as {code:string|null}).code}))
@@ -330,7 +341,9 @@ export function UsageRecords({revision=0,onManageConsent}:{revision?:number;onMa
       ?h('p',{role:'status','data-hanamesh-usage-retry':snapshot.outbox.nextAttemptAt},'下次自动重试：',h('time',{dateTime:snapshot.outbox.nextAttemptAt},localTime(snapshot.outbox.nextAttemptAt))):null,
     snapshot.withdrawal?h('p',{role:'status','data-hanamesh-usage-withdrawal':snapshot.withdrawal.state},withdrawalText(snapshot.withdrawal)):null,
     snapshot.inventory?.lastError?h('p',{role:'alert','data-hanamesh-usage-inventory':snapshot.inventory.lastError},`插件清单：${usageReason(snapshot.inventory.lastError)}${snapshot.inventory.failureKind?`（${snapshot.inventory.failureKind}）`:''}；安装/卸载记录暂停，恢复后自动补上。`):null,
-    snapshot.inventory&&snapshot.inventory.unreadable>0?h('p',{'data-hanamesh-usage-unreadable':String(snapshot.inventory.unreadable)},`有 ${snapshot.inventory.unreadable} 个已装插件这次读不到版本信息，暂未记录。`):null,
+    snapshot.inventory&&snapshot.inventory.skipped.length>0?h('div',{'data-hanamesh-usage-skipped':String(snapshot.inventory.skipped.length)},
+      h('p',null,`有 ${snapshot.inventory.skipped.length} 个已装插件这次没能读取，已跳过（其余插件照常记录；之前记过的不会被当成卸载）：`),
+      h('ul',null,...snapshot.inventory.skipped.map(row=>h('li',{key:`${row.name}:${row.reason}`},`${row.name??'（无名称）'}：${skipText[row.reason]??row.reason}`)))):null,
     snapshot.filtered&&(snapshot.filtered.commands>0||snapshot.filtered.pages>0)?h('p',{'data-hanamesh-usage-filtered':'true'},`已忽略 ${snapshot.filtered.commands} 次命令、${snapshot.filtered.pages} 次页面打开：它们属于 DSH 自带或不是你装的插件，不记录。`):null,
     h('p',null,'撤回：到「设置 → HanaMesh」关闭「数据授权」。关闭后不再记录，本机记录立即删除，并请求服务端删除本设备的原始记录。'),
     h('div',null,

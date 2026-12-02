@@ -42,7 +42,7 @@ export interface HealthSnapshot {
   deviceId:string|null;
   outbox:{state:'idle'|'uploading'|'backoff'|'offline'|'stopped'|'unconfirmed';pending:number;sent:number;duplicate:number;rejected:number;lastUploadAt:string|null;nextAttemptAt:string|null;lastError:string|null;uploadIntervalMs:number|null;settings:SharedUsageSettings|null};
   withdrawal:{requestedAt:string;deviceId:string;state:'pending'|'sent'|'offline'|'unconfirmed';attempts:number;deletedEvents:number|null;lastError:string|null}|null;
-  inventory:{available:boolean;source:'plugin-manager'|'none';lastScanAt:string|null;lastError:string|null;failureKind:string|null;unreadable:number;detail:{package:string;serviceKey:string;methods:string[]}|null};
+  inventory:{available:boolean;source:'plugin-manager'|'none';lastScanAt:string|null;lastError:string|null;failureKind:string|null;skipped:{name:string|null;reason:string}[];detail:{package:string;serviceKey:string;methods:string[]}|null};
   filtered:{commands:number;pages:number};
 }
 /** `hostNote`: the server's optional note on a stored event (C-USAGE, e.g. USAGE_POINTS_SCORING_DISABLED for official plugins); null when absent. */

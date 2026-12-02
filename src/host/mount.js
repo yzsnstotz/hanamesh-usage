@@ -217,8 +217,8 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
     panel: () => projectUsagePanel(api.health(),eventStore.getSnapshot().events,coreLink.get(),{eventRetentionDays,queryLimit,maxQueryLimit:MAX_QUERY_LIMIT}),
     health: () => {
       if(closing)throw new UsageError('USAGE_UNAVAILABLE');
-      const current=coreState(),outbox=reporter.health(),{available,source,lastScanAt,lastError,failureKind,unreadable,detail}=inventory.health();
-      return { pending: pending.size, recoveryComplete, failures: { ...failures }, consent:current.consent, core:coreLink.status(), deviceId:current.deviceId, outbox, withdrawal:eventStore.getSnapshot().withdrawal, inventory:{available,source,lastScanAt,lastError,failureKind,unreadable,detail}, filtered:{...filtered} };
+      const current=coreState(),outbox=reporter.health(),{available,source,lastScanAt,lastError,failureKind,skipped,detail}=inventory.health();
+      return { pending: pending.size, recoveryComplete, failures: { ...failures }, consent:current.consent, core:coreLink.status(), deviceId:current.deviceId, outbox, withdrawal:eventStore.getSnapshot().withdrawal, inventory:{available,source,lastScanAt,lastError,failureKind,skipped,detail}, filtered:{...filtered} };
     },
     async drain() { await jobs; await inventory.drain(); await reporter.drain(); await store.drain(); await eventStore.drain(); },
     async reconcile() {

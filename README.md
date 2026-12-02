@@ -122,7 +122,8 @@ hanamesh-server rc.34 + 全新 PG，`setup.mjs` 用公开 CLI 把普通样本和
 Usage 开发小面板及 `panel().policy` 显示实际值；读取配置不会写入、采集或改变同意。
 正式 C-USAGE-LOCAL `health()` 的闭合形状保持原样：`failures` 记录 code→count，
 `inventory.available/lastScanAt` 表示最近扫描状态。读取失败不会记录原 Error 或包路径。
-Inventory 暴露 `INVENTORY_FAILED/INVENTORY_ENTRY_UNREADABLE/INVENTORY_PACKAGE_*`；
+Inventory 暴露 `INVENTORY_FAILED/INVENTORY_ENTRY_UNREADABLE/INVENTORY_PACKAGE_*`；单个已装插件读不到（例如 DSH 报 `incompatible-version` 不加载）时只跳过它：
+`inventory.skipped` 列出 `{name,reason}`（reason 用 DSH ManagementError code），它上次的记录原样保留，不产生安装或卸载事件，其余插件照常记录；
 命令归属暴露 `COMMAND_SOURCE_UNREADABLE/UNAVAILABLE/INVALID/OWNER_NOT_FOUND/OWNER_INVALID`；
 页面核对读取失败为 `PAGE_SOURCE_UNREADABLE`。这些都是拒绝采集的原因，不是绕过归属的兜底。
 服务端读回的 90 天/+5 分钟窗口仍是提供方协议窗口，与本地 `eventRetentionDays` 分开。
