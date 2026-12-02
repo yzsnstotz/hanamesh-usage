@@ -21,7 +21,7 @@ export interface EventSnapshot {
 export interface EventGlobalPort { get(): EventSnapshot; set(value: EventSnapshot): Promise<void> }
 /** Local storage admission DTO; public declarations stay independent of dev-only contracts. */
 /** C-USAGE per-item host rejection, stored as `USAGE_EVENT_HOST_REJECTED[:REASON]`. */
-export function isHostRejection(code:string|null):boolean{return code==='USAGE_EVENT_HOST_REJECTED'||(code?.startsWith('USAGE_EVENT_HOST_REJECTED:')??false);}
+
 export interface IngestBatchResult { accepted:number; duplicates:number; rejected:readonly {eventId:string;code:string;reason?:{code?:string;need?:string}}[]; durability:'committed'|'pending-host-commit' }
 
 const terminal = new Set<UploadState>(['sent','duplicate','rejected']);
@@ -153,22 +153,6 @@ export class EventStore {
     });
     this.tail=run.catch(()=>{});return run;
   }
-  /** A host-rejected event (USAGE_EVENT_HOST_REJECTED) was not stored by the server; on an explicit user resend it goes
-   *  back to pending with its original signed bytes. Never used by the automatic sender. Returns how many were reopened. */
-  reopenHostRejected(eventIds:string[]):Promise<number>{
-    let count=0;
-    const run=this.tail.then(async()=>{
-      if(this.snapshot.withdrawal!==null)return;
-      const ids=new Set(eventIds);
-      const events=this.snapshot.events.map(event=>{
-        // Historical signed bytes cannot pass today's wire format. Keep their
-        // terminal history intact instead of poisoning the pending sender queue.
-        if(!ids.has(event.eventId)||event.upload.state!=='rejected'||!isHostRejection(event.upload.code)||hasLegacyNonce(event))return structuredClone(event);
-        count++;return {...structuredClone(event),upload:{...event.upload,state:'pending' as const,code:null,sentAt:null}};
-      });
-      if(count>0)await this.commit({...structuredClone(this.snapshot),events});
-    });this.tail=run.catch(()=>{});return run.then(()=>count);
-  }
   /** Conservative send intent uses the existing local diagnostic slot only.
    * Neither the signed event nor its attempt count changes at admission. */
   markUploadIntent(eventIds:string[],pending=true):Promise<void>{
@@ -189,38 +173,6 @@ export class EventStore {
       if(code!==null&&!safeMetadata(code))throw new UsageError('INVALID_UPLOAD_RESULT');
       const ids=new Set(eventIds);let found=0;const events=this.snapshot.events.map(event=>ids.has(event.eventId)?(found++,{...structuredClone(event),upload:{...event.upload,...(code===null&&!clearCode?{}:{code}),attempts:event.upload.attempts+1}}):structuredClone(event));
       if(found!==ids.size)throw new UsageError('INVALID_UPLOAD_RESULT');if(found>0)await this.commit({...structuredClone(this.snapshot),events});
-    });this.tail=run.catch(()=>{});return run;
-  }
-  /** A one-shot user selection may revisit unknown rows, but keeps their
-   * durable stop marker. No automatic sender uses this admission method. */
-  markResendIntent(eventIds:string[]):Promise<void>{
-    const run=this.tail.then(async()=>{
-      const ids=new Set(eventIds);let found=0;
-      if(ids.size!==eventIds.length||this.snapshot.withdrawal!==null)throw new UsageError('INVALID_UPLOAD_RESULT');
-      const events=this.snapshot.events.map(event=>{
-        if(!ids.has(event.eventId))return structuredClone(event);
-        if(event.upload.state!=='pending')throw new UsageError('INVALID_UPLOAD_RESULT');
-        found++;
-        const code=event.upload.code==='USAGE_STORAGE_UNAVAILABLE'?event.upload.code:'UPLOAD_ATTEMPT_UNCONFIRMED';
-        return {...structuredClone(event),upload:{...event.upload,code}};
-      });
-      if(found!==ids.size)throw new UsageError('INVALID_UPLOAD_RESULT');
-      await this.commit({...structuredClone(this.snapshot),events});
-    });this.tail=run.catch(()=>{});return run;
-  }
-  /** Record one explicit failed attempt atomically; an ordinary new failure
-   * cannot erase a pre-existing unknown outcome from an earlier request. */
-  markResendFailure(eventIds:string[],previousUnknown:ReadonlyMap<string,string>):Promise<void>{
-    const run=this.tail.then(async()=>{
-      const ids=new Set(eventIds);let found=0;
-      const events=this.snapshot.events.map(event=>{
-        if(!ids.has(event.eventId))return structuredClone(event);
-        if(event.upload.state!=='pending')throw new UsageError('INVALID_UPLOAD_RESULT');
-        found++;
-        return {...structuredClone(event),upload:{...event.upload,code:previousUnknown.get(event.eventId)??null,attempts:event.upload.attempts+1}};
-      });
-      if(found!==ids.size)throw new UsageError('INVALID_UPLOAD_RESULT');
-      await this.commit({...structuredClone(this.snapshot),events});
     });this.tail=run.catch(()=>{});return run;
   }
   withdrawLocal(requestedAt:string,deviceId:string):Promise<void>{

@@ -54,7 +54,6 @@ export interface RemoteSnapshot {
   httpStatus:number|null; checkedAt:string;
 }
 export interface UsageService {
-  resendEvents(input:ResendEventsInput):Promise<ResendEventsResult>;
   observeCollection(): Promise<CollectionObservation>;
   /** Read-only, user-triggered: never writes local state and never collects. */
   remote(): Promise<RemoteSnapshot>;
@@ -66,13 +65,6 @@ export interface UsageService {
   panel(): PanelSnapshot;
   drain(): Promise<void>;
   reconcile(): Promise<void>;
-}
-export interface ResendEventsInput {readonly eventIds:readonly string[]}
-export interface ResendEventsResult {
-  state:'processed'|'withheld'|'rejected';
-  code:null|'RESEND_INPUT_INVALID'|'RESEND_EVENT_UNAVAILABLE'|'CORE_UNAVAILABLE'|'USAGE_UNAVAILABLE'|'UPLOAD_STATE_PERSIST_FAILED'|'RESEND_FAILED';
-  events:{eventId:string;delivery:'pending'|'confirmed'|'rejected'|'unconfirmed';code:string|null}[];
-  health:HealthSnapshot|null;
 }
 export interface CollectionObservation {
   state:'processed'|'failed';code:null|'COLLECTION_FAILED'|'USAGE_UNAVAILABLE';through:number|null;

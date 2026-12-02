@@ -4,7 +4,6 @@ import { signUsageEvent } from './core-link.js';
 import { mountTransport } from './transport.js';
 import { createRecordSeat } from './record.js';
 import { createUsageReporter } from './upload.js';
-import { resendEventIds } from './resend-input.js';
 import { createInventory } from './inventory.js';
 import { commandPackage } from './command-source.js';
 import { mountCommandFacts } from './command-facts.js';
@@ -182,24 +181,6 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
     /** @param {{state?: import('../core/index.js').UploadState, limit?: number, after?: string}} [filter] */
     events: (filter = {}) => eventStore.query(filter),
     record,
-    /** Explicit current user intent. Captured ids join the ordinary work queue;
-     * waiting never grants consent or permission to future automatic work.
-     * @param {import('./contracts.js').ResendEventsInput} input
-     * @returns {Promise<import('./contracts.js').ResendEventsResult>}
-     */
-    resendEvents(input){
-      const ids=resendEventIds(input,config.maxEvents);
-      if(closing)return Promise.resolve({state:'rejected',code:'USAGE_UNAVAILABLE',events:[],health:null});
-      if(ids===null)return Promise.resolve({state:'rejected',code:'RESEND_INPUT_INVALID',events:[],health:api.health()});
-      accepted++;
-      const run=jobs.then(async()=>{
-        if(closing)return /** @type {import('./contracts.js').ResendEventsResult} */({state:'rejected',code:'USAGE_UNAVAILABLE',events:[],health:null});
-        // Host-rejected events (not stored by the server) become sendable again only through this explicit user intent.
-        try{await eventStore.reopenHostRejected(ids);const result=await reporter.resend(ids);return {...result,health:closing?null:api.health()};}
-        catch{return /** @type {import('./contracts.js').ResendEventsResult} */({state:'rejected',code:closing?'USAGE_UNAVAILABLE':'RESEND_FAILED',events:[],health:closing?null:api.health()});}
-      });
-      jobs=run.then(()=>{},error=>note(error));return run;
-    },
     async observeCollection(){
       if(closing)return {state:/** @type {const} */('failed'),code:/** @type {const} */('USAGE_UNAVAILABLE'),through:null,events:[],health:null};
       const through=accepted,work=jobs,send=reporter.drain(),scan=inventory.drain().then(()=>inventory.health().lastError!==null);

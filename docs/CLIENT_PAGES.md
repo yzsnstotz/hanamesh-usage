@@ -1,6 +1,6 @@
 # HanaMesh client pages (CL1)
 
-The existing settings section and new keyed main page render the same Usage-owned component. No new recording, upload, economic or storage protocol is introduced. Filters apply only to the currently returned local page and never synthesize events or write state. The withheld state shows an empty card; upload details and the original explicit resend action remain available under disclosures. Unknown remote counts keep their unavailable state.
+The HanaMesh Usage tab renders the Usage-owned records component. No new recording, upload, economic or storage protocol is introduced. Filters apply only to the currently returned local page and never synthesize events or write state. The withheld state shows an empty card. Unknown remote counts keep their unavailable state.
 
 The immediate Usage observer still injects only framework services. A child `ctx.inject(['layout'])` scope contributes `main` **key** `hanamesh-usage` and `sidebar.panellist` **id** `hanamesh-usage`, order 12. Layout navigation never changes the Session. The consent button selects Core's public `hanamesh-account` main key; if Core is absent, the page reports that fact and directs the person to Core settings. Losing layout never blocks the original Usage observer or settings section. Slot and feature lifetimes remain Cordis-owned.
 

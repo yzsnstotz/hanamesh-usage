@@ -39,17 +39,16 @@ test('unsupported legacy pending events are retained with visible local rejectio
  assert.equal(core.retireLegacyPendingNonces(next),next,'idempotent no-write path');
 });
 
-test('explicit resend leaves legacy host rejection terminal and newer events still upload',async()=>{
+test('legacy host rejection stays terminal and newer events still upload',async()=>{
  const {createUsageReporter}=await import(pathToFileURL(join(root,'lib/host/upload.js')).href);
  const old=event(21,'rejected');old.upload.code='USAGE_EVENT_HOST_REJECTED:FIXTURE_REASON';
  let stored=snapshot([old]),writes=0,uploads=0;
  const store=new core.EventStore({get:()=>stored,set:async value=>{writes++;stored=structuredClone(value);}});
- assert.equal(await store.reopenHostRejected([old.eventId]),0);
  assert.equal(writes,0);assert.deepEqual(store.getSnapshot().events[0],old);
  const linked={get:()=>({getConsent:()=> 'granted',getDeviceId:()=>old.deviceId,getServerOrigin:()=> 'https://usage.example',signRequest:async()=>({})})};
  const reporter=createUsageReporter({store,link:linked,uploadIntervalMs:60000,uploadBatchSize:200,now:()=>Date.parse('2026-10-01T00:01:00.000Z'),fetchImpl:async(url,options)=>{const policy=sharedSettingsResponse(url,options);if(policy)return policy;uploads++;const batch=JSON.parse(options.body);return new Response(JSON.stringify({accepted:batch.length,duplicates:0,rejected:[],durability:'committed'}),{status:200});}});
  try{
-  assert.equal((await reporter.resend([old.eventId])).code,'RESEND_EVENT_UNAVAILABLE');assert.equal(uploads,0);
+  assert.equal(await reporter.runOnce(),'idle');assert.equal(uploads,0);assert.equal(writes,0);
   const fresh=core.createUsageEvent({...old,eventId:'00000000-0000-4000-8000-000000000022',nonce:'new-valid-nonce'});await store.put(fresh);
   assert.equal(await reporter.runOnce(),'uploaded');assert.equal(uploads,1);
   assert.deepEqual(store.getSnapshot().events.find(row=>row.eventId===old.eventId),old);
