@@ -11,3 +11,7 @@ Runtime包来自Node官方固定SHA，这是运行时完整性校验，与插件
 Agent 0.2.9 extends the same automatic preparation and local-only-before-website-consent behavior to macOS/Linux/Windows arm64/x64. POSIX uses the Perl readiness bridge; Windows uses native PowerShell and an OS file lease, with no Windows Perl dependency. Claude hooks and MCP use official Git Bash on Windows; Codex hooks use commandWindows.
 
 Windows uses built-in Windows PowerShell 5.1 (`powershell.exe`); no PowerShell 7 installation is required. The fixed .NET Framework helper detects the native OS ISA through IsWow64Process2 even when Git Bash or the shell is emulated. Git for Windows is used by the declared Claude hooks and both MCP commands (待追认 as a package prerequisite).
+
+### 本机算力记录
+
+网站同意且绑定后，后台从已识别插件调用关联的 Claude Code 或 Codex 本机会话中解析 usage 数字字段，并读取必要的回合、工具和模型标识用于归属与去重。会话路径只保留本机。对话内容、文件、工具参数与结果不会被复制到使用记录或上传。纯聊天不产生算力记录。每个算力事件关联已确认接收的同回合插件使用，仍由现有 Core 能力签名；撤回时一并清理。

@@ -1,4 +1,5 @@
 import { UsageError } from './privacy.js';
+import { canonicalJSON } from './canonical.js';
 import { safeMetadata } from './privacy.js';
 import { validateEvent, validateStoredEvent, hasLegacyNonce, type UsageEvent, type UploadState } from './events.js';
 import { DEFAULT_EVENT_RETENTION_DAYS, DEFAULT_QUERY_LIMIT, DAY_MS, validateRetentionDays, validateQueryLimit } from './policy.js';
@@ -27,6 +28,11 @@ export interface IngestBatchResult { accepted:number; duplicates:number; rejecte
 const terminal = new Set<UploadState>(['sent','duplicate','rejected']);
 /** 去重身份：rc.7 起把归因两字段与回执纳入；同 eventId 不同归因/回执是 EVENT_IDENTITY_CONFLICT。 */
 function identity(event: UsageEvent): string {
+  if (event.compute) return canonicalJSON({
+    deviceId:event.deviceId,hanaRef:event.hanaRef,action:event.action,occurredAt:event.occurredAt,
+    source:event.source,sourcePlugin:event.sourcePlugin,evidenceRef:event.evidenceRef,
+    compute:event.compute,tokens:event.tokens??null,
+  });
   const receipt=event.receipt??null;
   return JSON.stringify([event.deviceId,event.hanaRef,event.action,event.occurredAt,event.source,event.sourcePlugin,event.evidenceRef,event.sourceHanaRef,event.targetRef,receipt===null?null:[receipt.providerId,receipt.model,receipt.count]]);
 }
@@ -80,23 +86,34 @@ export class EventStore {
     this.snapshot = next;
   }
   put(input: UsageEvent): Promise<'inserted'|'duplicate'> {
-    validateEvent(input);
-    let result: 'inserted'|'duplicate' = 'duplicate';
+    return this.putBatch([input]).then(inserted => inserted > 0 ? 'inserted' : 'duplicate');
+  }
+  /** The use references and all shares of one DSH turn commit together. */
+  putBatch(inputs: readonly UsageEvent[]): Promise<number> {
+    const items = inputs.map(input => {
+      validateEvent(input);
+      return structuredClone(input);
+    });
+    let inserted = 0;
     const run = this.tail.then(async () => {
-      const existing = this.snapshot.events.find(event => event.eventId === input.eventId);
-      if (existing) {
-        if (identity(existing) !== identity(input)) throw new UsageError('EVENT_IDENTITY_CONFLICT');
-        result = 'duplicate'; return;
-      }
       const cutoff = this.now() - this.eventRetentionDays * DAY_MS;
-      const retained = this.snapshot.events.filter(event => !(terminal.has(event.upload.state) && event.upload.sentAt !== null && Date.parse(event.upload.sentAt) < cutoff));
-      if (retained.length >= this.maxEvents) throw new UsageError('EVENTS_CAPACITY_REACHED');
-      const next: EventSnapshot = { ...structuredClone(this.snapshot), events:[...retained, structuredClone(input)] };
-      await this.commit(next);
-      result = 'inserted';
+      const events = this.snapshot.events.filter(event => !(terminal.has(event.upload.state) && event.upload.sentAt !== null && Date.parse(event.upload.sentAt) < cutoff));
+      const known = new Map(this.snapshot.events.map(event=>[event.eventId,event]));
+      for (const item of items) {
+        const existing = known.get(item.eventId);
+        if (existing) {
+          if (identity(existing) !== identity(item)) throw new UsageError('EVENT_IDENTITY_CONFLICT');
+          continue;
+        }
+        if (events.length >= this.maxEvents) throw new UsageError('EVENTS_CAPACITY_REACHED');
+        events.push(item);
+        known.set(item.eventId,item);
+        inserted++;
+      }
+      if (inserted > 0) await this.commit({...this.snapshot,events});
     });
     this.tail = run.catch(() => {});
-    return run.then(() => result);
+    return run.then(() => inserted);
   }
   signPending(signer: (event: UsageEvent) => UsageEvent): Promise<number> {
     let count=0;
@@ -152,6 +169,23 @@ export class EventStore {
       await this.commit({...structuredClone(this.snapshot),events});
     });
     this.tail=run.catch(()=>{});return run;
+  }
+  rejectBeforeUpload(rejected: readonly {eventId:string;code:string}[], checkedAt: string): Promise<void> {
+    const run = this.tail.then(async () => {
+      const byId = new Map(rejected.map(item=>[item.eventId,item.code]));
+      if (!validIso(checkedAt) || byId.size !== rejected.length || rejected.some(item=>!safeMetadata(item.code))) throw new UsageError('INVALID_UPLOAD_RESULT');
+      const events = this.snapshot.events.map(event => {
+        const code = byId.get(event.eventId);
+        if (!code) return event;
+        if (event.action!=='compute' || event.upload.state!=='pending') throw new UsageError('INVALID_UPLOAD_RESULT');
+        byId.delete(event.eventId);
+        return {...event,upload:{...event.upload,state:'rejected' as const,code,sentAt:checkedAt}};
+      });
+      if (byId.size) throw new UsageError('INVALID_UPLOAD_RESULT');
+      await this.commit({...this.snapshot,events});
+    });
+    this.tail=run.catch(()=>{});
+    return run;
   }
   /** Conservative send intent uses the existing local diagnostic slot only.
    * Neither the signed event nor its attempt count changes at admission. */
