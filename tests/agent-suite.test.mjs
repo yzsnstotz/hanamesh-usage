@@ -21,5 +21,12 @@ test('packed suite includes Core CLI import closure and byte anchored component 
  const receipt=JSON.parse(await readFile(join(out,'suite-receipt.json')));assert.equal(receipt.identityKind,'composite-artifact');assert.equal(receipt.plugin.name,'hanamesh');assert.equal(receipt.components.core.tarballSha256,sha(await readFile(tar)));assert.match(receipt.components.usage.sourceRevision,/^[a-f0-9]{40}$/);assert.equal(receipt.payloadSha256,sha(JSON.stringify(receipt.files)));
  for(const file of receipt.files)assert.equal(sha(await readFile(join(out,file.path))),file.sha256);
  assert.equal(await readFile(join(out,'runtime/core/lib/suite/facts.js'),'utf8'),'// fixture-suite/facts');assert.ok(receipt.files.some(f=>f.path==='lib/agent/project.mjs'));
+ for(const path of ['src/core/compute.ts','src/core/compute-event.ts','src/core/privacy.ts']){
+   assert.equal(receipt.components.usage.sourceFiles.find(file=>file.path===path)?.sha256,sha(await readFile(path)));
+ }
+ const computation=spawnSync(process.execPath,['--input-type=module','-e',
+   `const {transcriptLocator}=await import(${JSON.stringify(pathToFileURL(join(out,'lib/agent/transcript.mjs')).href)});
+     if(transcriptLocator({session_id:'fixture'},'codex')!==null)process.exit(1);`],{encoding:'utf8'});
+ assert.equal(computation.status,0,computation.stderr);
  assert.notEqual(spawnSync(process.execPath,['tools/package-agent.mjs',tar,out],{encoding:'utf8'}).status,0,'existing output must not be merged or deleted');
 });
