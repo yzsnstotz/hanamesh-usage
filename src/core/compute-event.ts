@@ -66,7 +66,7 @@ export function computeEventForTurn(use: Context & {deviceId:string;hanaRef:stri
   turnKey:string, occurredAt:string, usage:ComputeUsage):ComputeEvent {
   const {deviceId,hanaRef,channel} = use;
   const eventId = eventIdForSeat(deviceId,hanaRef,'compute:' + channel + ':' + turnKey);
-  const generation = /^g[a-f0-9-]{36}\./.exec(use.nonce)?.[0] ?? '';
+  const generation = channel === 'dsh' ? '' : /^g[a-f0-9-]{36}\./.exec(use.nonce)?.[0] ?? '';
   const {calls,inputTokens,cacheWriteTokens,cacheWrite5mTokens,cacheWrite1hTokens,cacheReadTokens,outputTokens,reasoningTokens} = usage;
   const compute:UsageCompute = {
     useEventId:use.eventId, provider:usage.provider, model:usage.model,

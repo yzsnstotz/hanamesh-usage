@@ -71,8 +71,8 @@ test('DSH compute joins the executed registrations and persisted result sequence
     const call2 = append('tool/call',{turn,step:0,callId:'call-b',name:second.name});
     await first.execute({}, {name:first.name,callId:'call-a',agent:{session:h.s}});
     await second.execute({}, {name:second.name,callId:'call-b',agent:{session:h.s}});
-    append('tool/result',{turn,step:0,message:{callId:'call-a',isError:false,content:'NEVER_EXPORT_RESULT'}},{sourceEventSeqs:[call.seq]});
-    append('tool/result',{turn,step:0,message:{callId:'call-b',isError:false}},{sourceEventSeqs:[call2.seq]});
+    append('tool/result',{turn,step:0,message:{toolCallId:'call-a',isError:false,content:'NEVER_EXPORT_RESULT'}},{sourceEventSeqs:[call.seq]});
+    append('tool/result',{turn,step:0,message:{toolCallId:'call-b',isError:false}},{sourceEventSeqs:[call2.seq]});
     const end = append('turn/end',{turn,reason:{kind:'completed'}});
     emit(h.s,end);
     await h.api.drain();
@@ -124,6 +124,7 @@ test('DSH reporter uses v1 use before v2 compute, checks the public cap, and kee
       if (wire.action==='use') assert.deepEqual(Object.keys(wire),['deviceId','hanaRef','action','occurredAt','eventId','nonce','signature']);
       else {
         assert.equal(wire.channel,'dsh');assert.equal(wire.compute.useEventId,use.eventId);
+        assert.match(wire.nonce,/^n[A-Za-z0-9_-]+$/);
         assert.equal(Object.hasOwn(wire,'tokens'),false);
       }
       return Response.json({accepted:1,duplicates:0,rejected:[],durability:'committed'});

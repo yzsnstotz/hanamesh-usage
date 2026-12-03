@@ -61,9 +61,9 @@ export function mountToolFacts(
         }
         case 'tool/result': {
           const {turn, step, message} = event.data;
-          const call = active.calls.get(message.callId);
+          const call = active.calls.get(message.toolCallId);
           if (!call || call.turn !== turn || call.step !== step || call.seq >= event.seq || !event.sourceEventSeqs?.includes(/** @type {import('@deepseek-ai/dsh-session').SessionSeq} */(call.seq))) break;
-          active.calls.delete(message.callId);
+          active.calls.delete(message.toolCallId);
           if (message.isError === false && call.owner) active.turn.owners.set(call.owner.entryId, call.owner);
           break;
         }
