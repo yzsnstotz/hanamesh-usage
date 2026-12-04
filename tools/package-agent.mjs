@@ -21,9 +21,13 @@ try {
   const core=JSON.parse(await readFile(join(temp,'package/package.json'),'utf8'));
   if(core.name!=='@hanamesh/core'||!['0.3.28','0.4.0'].includes(core.version))throw new Error('CORE_ARTIFACT_INVALID');
   const probeHome=join(temp,'core-probe');await mkdir(probeHome);
-  const probe=spawnSync(process.execPath,[join(temp,'package/lib/agent-cli.js')],{encoding:'utf8',input:JSON.stringify({config:{sharedHome:probeHome,serverOrigin:null,websiteOrigin:null},input:{operation:'state'}}),env:{PATH:process.env.PATH,HOME:temp,USERPROFILE:temp,SystemRoot:process.env.SystemRoot,TEMP:temp,TMP:temp}});
-  let capability;try{const result=JSON.parse(probe.stdout).result;capability=result?.agentProtocolVersion;}catch{throw Error('CORE_AGENT_CAPABILITY_REQUIRED');}
-  if(probe.status!==0||capability!==2||(await readdir(probeHome)).length!==0)throw Error('CORE_AGENT_CAPABILITY_REQUIRED');
+  const verifyCoreCapability=async (entry)=>{
+    const probe=spawnSync(process.execPath,[entry],{encoding:'utf8',input:JSON.stringify({config:{sharedHome:probeHome,serverOrigin:null,websiteOrigin:null},input:{operation:'state'}}),env:{PATH:process.env.PATH,HOME:temp,USERPROFILE:temp,SystemRoot:process.env.SystemRoot,TEMP:temp,TMP:temp}});
+    let capability;try{const result=JSON.parse(probe.stdout).result;capability=result?.agentProtocolVersion;}catch{throw Error('CORE_AGENT_CAPABILITY_REQUIRED');}
+    if(probe.status!==0||capability!==2||(await readdir(probeHome)).length!==0)throw Error('CORE_AGENT_CAPABILITY_REQUIRED');
+    return capability;
+  };
+  await verifyCoreCapability(join(temp,'package/lib/agent-cli.js'));
   const nodeRecipe=JSON.parse(await readFile('agent/bin/node-runtime.json'));
   const usage=JSON.parse(await readFile('package.json')),plugin=JSON.parse(await readFile('agent/.claude-plugin/plugin.json')),codex=JSON.parse(await readFile('agent/.codex-plugin/plugin.json'));
   if(plugin.name!=='hanamesh'||codex.name!==plugin.name||codex.version!==plugin.version)throw Error('SUITE_MANIFEST_MISMATCH');
@@ -34,13 +38,16 @@ try {
   for(const name of ['core','agent'])await cp(`lib/${name}`,join(output,'lib',name),{recursive:true});
   await mkdir(join(output,'runtime/core'),{recursive:true});
   // The standalone entry's import closure is all Node builtins plus these modules. No DSH peers are installed.
-  for(const name of ['agent-cli','agent','shared-device','device','errors','validation','contracts','transport','registration','bind-link']) {
+  const coreModules=['agent-cli','agent','shared-device','device','errors','validation','contracts','transport','registration','bind-link'];
+  if(core.version==='0.4.0')coreModules.push('windows-private');
+  for(const name of coreModules) {
     await mkdir(join(output,'runtime/core/lib'),{recursive:true});
     await cp(join(temp,`package/lib/${name}.js`),join(output,`runtime/core/lib/${name}.js`));
   }
   await mkdir(join(output,'runtime/core/lib/suite'),{recursive:true});
   await cp(join(temp,'package/lib/suite/facts.js'),join(output,'runtime/core/lib/suite/facts.js'));
   await writeFile(join(output,'runtime/core/package.json'),JSON.stringify({name:core.name,version:core.version,type:'module'}));
+  const capability=await verifyCoreCapability(join(output,'runtime/core/lib/agent-cli.js'));
   await cp(join(temp,'package/LICENSE'),join(output,'runtime/core/LICENSE'));
   await cp('LICENSE',join(output,'LICENSE'));
   const git=args=>{const r=spawnSync('git',args,{encoding:'utf8',env:{...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:process.platform==='win32'?'NUL':'/dev/null',GIT_TERMINAL_PROMPT:'0'}});if(r.status!==0)throw Error('SUITE_SOURCE_REVISION_UNAVAILABLE');return r.stdout.trim();};
