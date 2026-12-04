@@ -196,6 +196,7 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
       return {state:/** @type {'processed'|'failed'} */(failed||scanFailed||localFailure?'failed':'processed'),code:/** @type {'COLLECTION_FAILED'|null} */(failed||scanFailed||localFailure?'COLLECTION_FAILED':null),through,events,health};
     },
     remote: () => reporter.readRemote(),
+    /** @type {import('./contracts.js').UsageService['contributions']} */
     contributions: (cursor,signal) => readContributions(coreLink.get(),cursor,fetch,Date.now,signal),
     panel: () => projectUsagePanel(api.health(),eventStore.getSnapshot().events,coreLink.get(),{eventRetentionDays,queryLimit,maxQueryLimit:MAX_QUERY_LIMIT}),
     health: () => {
