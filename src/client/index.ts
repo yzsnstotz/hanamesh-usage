@@ -305,7 +305,15 @@ async function fetchContributionPage(cursor:string|null,signal:AbortSignal):Prom
   const query=cursor===null?'':'?'+new URLSearchParams({cursor});
   const response=await usageFetch('api/hanamesh/usage/panel/contributions'+query,{method:'GET',credentials:'same-origin',cache:'no-store',signal});
   if(!response.ok)throw new Error('CONTRIBUTIONS_UNAVAILABLE');
-  return await readJson(response) as ContributionPage|null;
+  const value=await readJson(response);
+  if(value===null)return null;
+  const count=(input:unknown)=>typeof input==='number'&&Number.isSafeInteger(input)&&input>=0;
+  if(!object(value)||(value.scope!=='account'&&value.scope!=='device')||
+    !(value.next===null||typeof value.next==='string'&&value.next.length>0&&value.next!==cursor)||
+    !Array.isArray(value.rows)||!value.rows.every(row=>object(row)&&typeof row.hanaRef==='string'&&count(row.devices)&&
+      object(row.actions)&&[row.actions.install,row.actions.open,row.actions.use,row.actions.uninstall].every(count)))
+    throw new Error('USAGE_INVALID_RESPONSE');
+  return {scope:value.scope,rows:value.rows,next:value.next};
 }
 export function uploadStatus(outbox:Pick<UsageRecordsSnapshot['outbox'],'state'|'lastError'|'lastUploadAt'>):string {
   if(['backoff','offline','stopped','unconfirmed'].includes(outbox.state)){

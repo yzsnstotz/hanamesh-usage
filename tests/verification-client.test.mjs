@@ -459,6 +459,7 @@ test('CXI1 the records switch asks Core (owner requestConsent) and re-reads only
   const h = materialize(async (path, init) => {
     assert.equal(init.method, 'GET', 'Usage never writes consent itself');
     if (path === 'api/hanamesh/usage/panel') return json({ ...panelFixture, consent });
+    if (path === 'api/hanamesh/usage/panel/contributions') return json({scope:'device',rows:[],next:null});
     return json({ state: 'unknown', total: null, code: 'REMOTE_UNAVAILABLE', events: [] });
   });
   const requestConsent = async state => {asked.push(state);if (answer) consent = state;return answer;};
@@ -472,11 +473,27 @@ test('CXI1 the records switch asks Core (owner requestConsent) and re-reads only
     assert.deepEqual(asked, ['granted']);assert.equal(switchNode().props['aria-checked'], false, 'a cancelled or unconfirmed change keeps the switch');
     answer = true;switchNode().props.onClick();await h.settle();
     assert.deepEqual(asked, ['granted', 'granted']);assert.equal(switchNode().props['aria-checked'], true);
-    assert.match(text(h.tree), /本机 3 条 · 已上报 1/);
+    assert.match(text(h.tree), /本机记录 3.*已上报 1.*等待上报 1.*未被接收 1/);
+    assert.match(text(h.tree), /本机 · 最近 30 个完整 UTC 日/);
     switchNode().props.onClick();await h.settle();assert.deepEqual(asked, ['granted', 'granted', 'withheld']);
   } finally {h.dispose();}
   const settings = materialize(async (path) => path === 'api/hanamesh/usage/panel' ? json({ ...panelFixture, consent: 'withheld' }) : json({ state: 'unknown', total: null, code: null, events: [] }));
   settings.render(settings.api.UsagePanel);await settings.settle();
   assert.equal(nodes(settings.tree).find(node => node.props.role === 'switch').props.disabled, true);
   settings.dispose();
+});
+
+
+test('a malformed contribution page leaves local records usable and signals a read failure',async()=>{
+  const h=materialize(async(path)=>{
+    if(path==='api/hanamesh/usage/panel')return json(panelFixture);
+    if(path==='api/hanamesh/usage/panel/contributions')return json({scope:'device',rows:[{hanaRef:'malformed',devices:1}],next:null});
+    return json({state:'unknown',total:null,code:'REMOTE_UNAVAILABLE',events:[]});
+  });
+  try{
+    h.render(h.api.UsageRecords);await h.settle();
+    assert.match(text(h.tree),/无法读取这一页/);
+    assert.equal(nodes(h.tree).filter(node=>node.props['data-hanamesh-usage-row']).length,3);
+    assert.doesNotMatch(text(h.tree),/malformed/);
+  }finally{h.dispose();}
 });
