@@ -19,7 +19,7 @@ try {
   const result=spawnSync(process.platform==='win32'?join(process.env.SystemRoot,'System32/tar.exe'):'tar',['-xzf',resolve(coreTarball),'-C',temp],{encoding:'utf8',env:{...process.env,LC_ALL:'C'}});
   if(result.status!==0)throw new Error('CORE_ARTIFACT_UNREADABLE');
   const core=JSON.parse(await readFile(join(temp,'package/package.json'),'utf8'));
-  if(core.name!=='@hanamesh/core'||!['0.3.28','0.4.0'].includes(core.version))throw new Error('CORE_ARTIFACT_INVALID');
+  if(core.name!=='@hanamesh/core'||!['0.3.28','0.4.0','0.5.0'].includes(core.version))throw new Error('CORE_ARTIFACT_INVALID');
   const probeHome=join(temp,'core-probe');await mkdir(probeHome);
   const verifyCoreCapability=async (entry)=>{
     const probe=spawnSync(process.execPath,[entry],{encoding:'utf8',input:JSON.stringify({config:{sharedHome:probeHome,serverOrigin:null,websiteOrigin:null},input:{operation:'state'}}),env:{PATH:process.env.PATH,HOME:temp,USERPROFILE:temp,SystemRoot:process.env.SystemRoot,TEMP:temp,TMP:temp}});
@@ -39,7 +39,7 @@ try {
   await mkdir(join(output,'runtime/core'),{recursive:true});
   // The standalone entry's import closure is all Node builtins plus these modules. No DSH peers are installed.
   const coreModules=['agent-cli','agent','shared-device','device','errors','validation','contracts','transport','registration','bind-link'];
-  if(core.version==='0.4.0')coreModules.push('windows-private');
+  if(core.version!=='0.3.28')coreModules.push('windows-private');
   for(const name of coreModules) {
     await mkdir(join(output,'runtime/core/lib'),{recursive:true});
     await cp(join(temp,`package/lib/${name}.js`),join(output,`runtime/core/lib/${name}.js`));
