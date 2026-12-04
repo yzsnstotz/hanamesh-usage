@@ -1,4 +1,5 @@
 import { createElement as h, useEffect, useState, useRef } from 'react';
+import type { ContributionPage } from '../host/contribution-page.js';
 
 /** Public Settings Slot subset used here; mirrors the frozen platform contract. */
 interface SettingsSlots {
@@ -300,7 +301,6 @@ async function fetchUsageRecords(signal:AbortSignal):Promise<UsageRecordsSnapsho
       upload:(event.upload as {state:UsageRecordRow['upload']}).state,code:(event.upload as {code:string|null}).code}))
       .sort((a,b)=>b.occurredAt.localeCompare(a.occurredAt))};
 }
-type ContributionPage=import('../host/contracts.js').ContributionPage;
 async function fetchContributionPage(cursor:string|null,signal:AbortSignal):Promise<ContributionPage|null> {
   const query=cursor===null?'':'?'+new URLSearchParams({cursor});
   const response=await usageFetch('api/hanamesh/usage/panel/contributions'+query,{method:'GET',credentials:'same-origin',cache:'no-store',signal});

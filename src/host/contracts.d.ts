@@ -1,4 +1,5 @@
 import type { Filter, QueryResult, UploadState, UsageEvent, UsageReceipt } from '../core/index.js';
+import type { ContributionPage } from './contribution-page.js';
 import type {} from '@deepseek-ai/dsh-agent';
 import type {} from '@deepseek-ai/dsh-session-persistence';
 export interface Config {
@@ -53,11 +54,7 @@ export interface RemoteSnapshot {
   code:'CORE_UNAVAILABLE'|'DEVICE_UNAVAILABLE'|'SERVER_ORIGIN_UNAVAILABLE'|'REMOTE_UNAUTHORIZED'|'REMOTE_UNAVAILABLE'|'REMOTE_RESPONSE_INVALID'|null;
   httpStatus:number|null; checkedAt:string;
 }
-export interface ContributionPage {
-  scope:'device'|'account';
-  rows:{hanaRef:string;devices:number;actions:Record<UsageEvent['action'],number>}[];
-  next:string|null;
-}
+export type { ContributionPage } from './contribution-page.js';
 export interface UsageService {
   observeCollection(): Promise<CollectionObservation>;
   /** Read-only, user-triggered: never writes local state and never collects. */
