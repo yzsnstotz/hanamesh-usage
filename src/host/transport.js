@@ -43,7 +43,7 @@ function parseEventFilter(url) {
  */
 export function mountTransport(ctx, api) {
   const base = '/api/hanamesh/usage';
-  for (const [path,method] of [[base,'GET'],[`${base}/view`,'GET'],[`${base}/export`,'POST'],[`${base}/health`,'GET'],[`${base}/events`,'GET'],[`${base}/panel`,'GET'],[`${base}/panel/remote`,'GET']]) {
+  for (const [path,method] of [[base,'GET'],[`${base}/view`,'GET'],[`${base}/export`,'POST'],[`${base}/health`,'GET'],[`${base}/events`,'GET'],[`${base}/panel`,'GET'],[`${base}/panel/remote`,'GET'],[`${base}/panel/contributions`,'GET']]) {
     const dispose = ctx.connection.fetch.register({
       path: /** @type {string} */ (path), methods: [/** @type {'GET'|'POST'} */ (method)], requestBody: 'buffered',
       fetch: async request => {
@@ -51,6 +51,12 @@ export function mountTransport(ctx, api) {
         if (request.method !== method) return new Response('{"error":"METHOD_NOT_ALLOWED"}', { status:405, headers });
         try {
           const url = new URL(request.url);
+          if(path===`${base}/panel/contributions`){
+            const params=[...url.searchParams];
+            const cursor=url.searchParams.get('cursor');
+            if(params.length>1||(params.length===1&&(!cursor||cursor.length>4096||!/^\d+~[^~]+$/.test(cursor))))throw new UsageError('INVALID_FILTER');
+            return new Response(JSON.stringify(await api.contributions(cursor,request.signal)),{headers});
+          }
           if(path===`${base}/panel/remote`){
             if([...url.searchParams].length!==0)throw new UsageError('INVALID_FILTER');
             // Read-only; an unreachable or refusing server is reported in the body as unknown, never as zero.

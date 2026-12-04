@@ -11,6 +11,7 @@ import { createPageFacts } from './page-facts.js';
 import { ownedByProfileBundle } from './page-source.js';
 import { HOST_VERSIONS } from './pins.js';
 import { projectUsagePanel } from './panel.js';
+import { readContributions } from './contributions.js';
 
 /**
  * @param {import('@deepseek-ai/cordis').Context} ctx
@@ -195,6 +196,7 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
       return {state:/** @type {'processed'|'failed'} */(failed||scanFailed||localFailure?'failed':'processed'),code:/** @type {'COLLECTION_FAILED'|null} */(failed||scanFailed||localFailure?'COLLECTION_FAILED':null),through,events,health};
     },
     remote: () => reporter.readRemote(),
+    contributions: (cursor,signal) => readContributions(coreLink.get(),cursor,fetch,Date.now,signal),
     panel: () => projectUsagePanel(api.health(),eventStore.getSnapshot().events,coreLink.get(),{eventRetentionDays,queryLimit,maxQueryLimit:MAX_QUERY_LIMIT}),
     health: () => {
       if(closing)throw new UsageError('USAGE_UNAVAILABLE');
