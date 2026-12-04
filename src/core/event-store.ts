@@ -16,7 +16,7 @@ export interface EventSnapshot {
   schemaVersion: 1;
   events: UsageEvent[];
   withdrawal: WithdrawalState | null;
-  inventory: { last: { scannedAt: string; items: InventoryItem[] } | null };
+  inventory: { last: { scannedAt: string; items: InventoryItem[] } | null; installIds?: string[] };
 }
 export interface EventGlobalPort { get(): EventSnapshot; set(value: EventSnapshot): Promise<void> }
 /** Local storage admission DTO; public declarations stay independent of dev-only contracts. */
@@ -25,6 +25,7 @@ export interface EventGlobalPort { get(): EventSnapshot; set(value: EventSnapsho
 export interface IngestBatchResult { accepted:number; duplicates:number; rejected:readonly {eventId:string;code:string;reason?:{code?:string;need?:string}}[]; durability:'committed'|'pending-host-commit' }
 
 const terminal = new Set<UploadState>(['sent','duplicate','rejected']);
+const isUnconfirmed=(event:UsageEvent)=>event.upload.state==='pending'&&['UPLOAD_ATTEMPT_UNCONFIRMED','USAGE_STORAGE_UNAVAILABLE'].includes(event.upload.code??'');
 /** 去重身份：rc.7 起把归因两字段与回执纳入；同 eventId 不同归因/回执是 EVENT_IDENTITY_CONFLICT。 */
 function identity(event: UsageEvent): string {
   const receipt=event.receipt??null;
@@ -51,6 +52,8 @@ export function validateEventSnapshot(value: unknown): asserts value is EventSna
   for (const event of snapshot.events) { validateStoredEvent(event); if (ids.has(event.eventId)) throw new UsageError('INVALID_EVENT_SNAPSHOT'); ids.add(event.eventId); }
   if (snapshot.withdrawal !== null) validateWithdrawal(snapshot.withdrawal);
   if (snapshot.inventory === null || typeof snapshot.inventory !== 'object' || Array.isArray(snapshot.inventory) || !Object.hasOwn(snapshot.inventory,'last')) throw new UsageError('INVALID_EVENT_SNAPSHOT');
+  const installIds=(snapshot.inventory as Record<string,unknown>).installIds;
+  if(installIds!==undefined&&(!Array.isArray(installIds)||installIds.some(id=>typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))||new Set(installIds).size!==installIds.length))throw new UsageError('INVALID_EVENT_SNAPSHOT');
 }
 
 /** Retire only old, wire-incompatible pending facts before mounting a sender. Keep identity/signature/history intact. */
@@ -113,17 +116,59 @@ export class EventStore {
   }
   /** `dropPendingLoader`: never-sent loader install/uninstall events for these package names are removed in the same
    *  commit (an inventory source migration retracting records that were never valid user installs). */
-  updateInventory(scannedAt:string,items:InventoryItem[],inputs:UsageEvent[],dropPendingLoader:readonly string[]=[]):Promise<{inserted:string[];duplicates:number;dropped:number}>{
+  updateInventory(scannedAt:string,items:InventoryItem[],inputs:UsageEvent[],dropPendingLoader:readonly string[]=[],bundled:ReadonlyMap<string,string>=new Map()):Promise<{inserted:string[];duplicates:number;dropped:number}>{
     const inserted:string[]=[];let duplicates=0,dropped=0;const drop=new Set(dropPendingLoader);
     const run=this.tail.then(async()=>{
       if(!validIso(scannedAt))throw new UsageError('INVALID_INVENTORY');
       const seenItems=new Set<string>();
       for(const item of items){if(item===null||typeof item!=='object'||Object.keys(item).sort().join('|')!==['hanaRef','version','entryId','disabled'].sort().join('|')||typeof item.hanaRef!=='string'||!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(item.hanaRef)||typeof item.version!=='string'||!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(item.version)||!safeMetadata(item.entryId)||typeof item.disabled!=='boolean'||seenItems.has(item.entryId))throw new UsageError('INVALID_INVENTORY');seenItems.add(item.entryId);}
-      const cutoff=this.now()-this.eventRetentionDays*DAY_MS;const events=this.snapshot.events.filter(event=>!(terminal.has(event.upload.state)&&event.upload.sentAt!==null&&Date.parse(event.upload.sentAt)<cutoff)).filter(event=>{const retract=event.source==='loader'&&event.upload.state==='pending'&&event.upload.attempts===0&&event.upload.code===null&&drop.has(event.hanaRef);if(retract)dropped++;return !retract;});
-      for(const input of inputs){validateEvent(input);const existing=events.find(event=>event.eventId===input.eventId);if(existing){if(identity(existing)!==identity(input))throw new UsageError('EVENT_IDENTITY_CONFLICT');duplicates++;continue;}if(events.length>=this.maxEvents)throw new UsageError('EVENTS_CAPACITY_REACHED');events.push(structuredClone(input));inserted.push(input.eventId);}
-      const next={...structuredClone(this.snapshot),events,inventory:{last:{scannedAt,items:structuredClone(items)}}};await this.commit(next);
+      const cutoff=this.now()-this.eventRetentionDays*DAY_MS;
+      const installIds=new Set(this.snapshot.inventory.installIds??[]);
+      const events=this.snapshot.events.filter(event=>{
+        const retract=event.source==='loader'&&event.upload.state==='pending'&&event.upload.attempts===0&&event.upload.code===null&&drop.has(event.hanaRef)&&!bundled.has(event.hanaRef);
+        if(retract){dropped++;return false;}
+        // Keep the installation identity after its detailed record ages out.
+        if(event.source==='loader'&&event.action==='install')installIds.add(event.eventId);
+        return !(terminal.has(event.upload.state)&&event.upload.sentAt!==null&&Date.parse(event.upload.sentAt)<cutoff);
+      }).map(event=>{
+        if(event.upload.state==='sent'||event.upload.state==='duplicate'||isUnconfirmed(event))return event;
+        const version=bundled.get(event.hanaRef);
+        if(version===undefined||(event.source==='loader'&&event.evidenceRef!==`${event.hanaRef}@${version}`)||event.upload.code==='USAGE_EVENT_CONFLICT'||event.upload.code==='USAGE_BUILTIN_LOCAL_ONLY')return event;
+        return {...event,upload:{...event.upload,state:'rejected' as const,code:'USAGE_BUILTIN_LOCAL_ONLY'}};
+      });
+      for(const input of inputs){
+        validateEvent(input);
+        const existing=events.find(event=>event.eventId===input.eventId);
+        if(existing){if(identity(existing)!==identity(input))throw new UsageError('EVENT_IDENTITY_CONFLICT');duplicates++;continue;}
+        if(installIds.has(input.eventId)){duplicates++;continue;}
+        if(events.length>=this.maxEvents)throw new UsageError('EVENTS_CAPACITY_REACHED');
+        events.push(structuredClone(input));inserted.push(input.eventId);
+        if(input.source==='loader'&&input.action==='install')installIds.add(input.eventId);
+      }
+      const next={...structuredClone(this.snapshot),events,inventory:{last:{scannedAt,items:structuredClone(items)},...(installIds.size>0?{installIds:[...installIds]}:{})}};
+      await this.commit(next);
     });
     this.tail=run.catch(()=>{});return run.then(()=>({inserted,duplicates,dropped}));
+  }
+  /** Retire records outside the current server backfill window without touching their signed payload. */
+  expirePending(deviceId:string,backfillWindowDays:number,at:number):Promise<void>{
+    const run=this.tail.then(async()=>{
+      const cutoff=at-backfillWindowDays*DAY_MS;
+      let changed=false;
+      const events=this.snapshot.events.map(event=>{
+        if(event.deviceId!==deviceId||isUnconfirmed(event))return event;
+        const occurred=Date.parse(event.occurredAt);
+        const pending=event.upload.state==='pending'&&occurred<cutoff;
+        const oldClockRejection=event.upload.state==='rejected'&&event.upload.code==='USAGE_CLOCK_SKEW'&&event.upload.sentAt!==null
+          &&occurred<Date.parse(event.upload.sentAt)-backfillWindowDays*DAY_MS;
+        if(!pending&&!oldClockRejection)return event;
+        changed=true;
+        return {...event,upload:{...event.upload,state:'rejected' as const,code:'USAGE_BACKFILL_EXPIRED'}};
+      });
+      if(changed)await this.commit({...this.snapshot,events});
+    });
+    this.tail=run.catch(()=>{});
+    return run;
   }
   applyUpload(eventIds: string[], result: IngestBatchResult, sentAt: string): Promise<void> {
     const run=this.tail.then(async()=>{
@@ -176,7 +221,7 @@ export class EventStore {
     });this.tail=run.catch(()=>{});return run;
   }
   withdrawLocal(requestedAt:string,deviceId:string):Promise<void>{
-    const run=this.tail.then(async()=>{if(!validIso(requestedAt)||!validDeviceId(deviceId))throw new UsageError('INVALID_WITHDRAWAL');await this.commit({...structuredClone(this.snapshot),events:[],withdrawal:{requestedAt,deviceId,state:'pending',attempts:0,deletedEvents:null,lastError:null}});});
+    const run=this.tail.then(async()=>{if(!validIso(requestedAt)||!validDeviceId(deviceId))throw new UsageError('INVALID_WITHDRAWAL');await this.commit({...structuredClone(this.snapshot),events:[],inventory:{last:this.snapshot.inventory.last},withdrawal:{requestedAt,deviceId,state:'pending',attempts:0,deletedEvents:null,lastError:null}});});
     this.tail=run.catch(()=>{});return run;
   }
   markWithdrawal(input:{state:'pending'|'sent'|'offline'|'unconfirmed';deletedEvents:number|null;lastError:string|null}):Promise<void>{

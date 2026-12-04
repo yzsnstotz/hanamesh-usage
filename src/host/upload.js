@@ -97,19 +97,25 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
     if(core.getConsent()!=='granted'){state='stopped';return /** @type {const} */('withheld');}
     const origin=core.getServerOrigin();if(origin===null){state='offline';return /** @type {const} */('offline');}
     let batch=store.query({state:'pending',limit:uploadBatchSize}).events.filter(event=>event.signature!==null);
-    if(batch.length===0){
-    {const unavailable=await settingsForRun(origin);if(unavailable)return unavailable;}
-      state='idle';lastError=null;nextAttemptAt=null;return /** @type {const} */('idle');}
+    // Reject an invalid local payload before any request, as in the original wire guard.
+    try{batch.forEach(wireEvent);}catch{stop();lastError='UPLOAD_EVENT_INVALID';return /** @type {const} */('stopped');}
     // Core registers the device only after consent; until it reports `registered` the server cannot verify this device,
     // so wait (visible) instead of sending a request that would be refused. A Core session without the field is not gated.
     // getSession is a required C-CORE method (duckCore guarantees it in the host); bare test doubles without it are not gated.
     let registration=null;if(typeof core.getSession==='function'){try{registration=core.getSession().registration;}catch{lastError='CORE_SESSION_UNAVAILABLE';backoff();return /** @type {const} */('backoff');}}
-    if(registration==='unregistered'||registration==='failed'){lastError='DEVICE_NOT_REGISTERED';backoff();return /** @type {const} */('backoff');}
+    {const unavailable=await settingsForRun(origin);if(unavailable)return unavailable;}
+    const settings=sharedSettings;
+    if(settings!==null&&typeof core.getDeviceId==='function'){
+      try{await store.expirePending(core.getDeviceId(),settings.backfillWindowDays,now());}
+      catch{return persistenceFailure([]);}
+      batch=store.query({state:'pending',limit:uploadBatchSize}).events.filter(event=>event.signature!==null);
+    }
+    if(batch.length===0){state='idle';lastError=null;nextAttemptAt=null;return /** @type {const} */('idle');}
+    if((registration==='unregistered'||registration==='failed')){lastError='DEVICE_NOT_REGISTERED';backoff();return /** @type {const} */('backoff');}
     let wire;
     // Admit the entire candidate batch before signing a request or sending any
     // row. A local-only stub must remain pending with a visible local error.
     try{wire=batch.map(wireEvent);}catch{stop();lastError='UPLOAD_EVENT_INVALID';return /** @type {const} */('stopped');}
-    {const unavailable=await settingsForRun(origin);if(unavailable)return unavailable;}
     let json='';
     // O1 `POST /v1/usage/events` body is a bare 1–200 item array (hanamesh-server-usage docs/API.md), not an {events:[…]} envelope.
     while(batch.length>0){json=JSON.stringify(wire);if(Buffer.byteLength(json)<=maxBodyBytes)break;batch=batch.slice(0,Math.max(1,Math.floor(batch.length/2)));wire=wire.slice(0,batch.length);if(batch.length===1&&Buffer.byteLength(JSON.stringify(wire))>maxBodyBytes)throw new UsageError('UPLOAD_BATCH_TOO_LARGE');}

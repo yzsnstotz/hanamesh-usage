@@ -45,6 +45,12 @@ const cases=[
 ];
 cases.push({name:'B7-preparation-call-dropped',file:'agent/bin/runtime-bootstrap.pl',from:'retain_preparing_hook();',to:'# drop buffered calls',test:'tests/agent-preparation-recording.test.mjs'});
 cases.push({name:'REMOTE-version-rule-reintroduced',file:'lib/agent/codex-remote.mjs',from:'for(const row of state.installed){',to:"for(const row of state.installed){if(row.version!=='1.0')continue;",test:'tests/agent-codex-remote.test.mjs',pattern:'remote ID and native name survive'});
+cases.push(
+ {name:'DCL4-desktop-seed-is-reportable',file:'lib/host/bundle-compat.js',from:"if(isDesktopSeed(bundle))",to:"if(false&&isDesktopSeed(bundle))",test:'tests/dcl4-upload.test.mjs',pattern:'DCL4 20 persisted'},
+ {name:'DCL4-expired-pending-sent',file:'lib/core/event-store.js',from:"event.upload.state === 'pending' && occurred < cutoff",to:"event.upload.state === 'pending' && false",test:'tests/dcl4-upload.test.mjs',pattern:'DCL4 old pending'},
+ {name:'DCL4-prune-forgets-install-ids',file:'lib/core/event-store.js',from:"new Set(this.snapshot.inventory.installIds ?? [])",to:"new Set()",test:'tests/dcl4-upload.test.mjs',pattern:'DCL4 a sent install'},
+ {name:'DCL4-terminal-no-action-hidden',file:'lib/client.js',from:"return t('upload.noAction', { reason });",to:"return reason;",test:'tests/dcl4-upload.test.mjs',pattern:'DCL4 20 persisted'},
+);
 const results=[];
 for(const item of cases){
  const dir=mkdtempSync(join(tmpdir(),'usage-mutant-'));

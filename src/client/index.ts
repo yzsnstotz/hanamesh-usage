@@ -37,9 +37,15 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
   zh:{
     "switch.title":"记录使用情况",
     "switch.body":"只记录插件的安装、打开、使用和卸载，不含对话和文件内容。",
-    "summary":"本机 {total} 条 · 已上报 {sent} · 等待 {pending} · 未被接收 {rejected}",
+    "summary":"本机 {total} 条 · 已上报 {sent} · 等待 {pending} · 本机保留 {rejected}",
     "lastUpload":"最近上报 {time}",
-    "reasons.footnote":"没被接收的原因：超过 30 天的记录服务器不再收；HanaMesh 目录里没有的插件（比如 DSH 自带插件）不计积分。官方插件的记录会接收，但不计积分。",
+    "reasons.footnote":"仅本机保留的记录无需处理。服务端会接收官方插件的有效记录，这些记录不计积分。",
+    "reason.USAGE_BACKFILL_EXPIRED":"已过期，仅本地保留",
+    "reason.expiredDays":"已超过 {days} 天补报期，仅本地保留",
+    "reason.USAGE_BUILTIN_LOCAL_ONLY":"内置组件不上报，仅本地保留",
+    "reason.USAGE_POINTS_EVENT_CONFLICT":"已处理过这条记录，本次未重复上报",
+    "upload.noAction":"{reason}。无需处理",
+    "reason.rejectedUnknown":"服务端未接收，记录已保留在本机",
     "action.install":"安装",
     "action.open":"打开",
     "action.use":"使用",
@@ -48,8 +54,8 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "reason.USAGE_POINTS_HANA_ID_VERSION_UNSUPPORTED":"服务端无法识别该插件的目录编号，没有接收",
     "reason.LEGACY_NONCE_UNSUPPORTED":"旧版记录无法按当前上传格式重传；已保留本机，请再次使用插件产生新记录",
     "reason.USAGE_EVENT_HOST_REJECTED":"服务端没有接收这条记录",
-    "reason.USAGE_CLOCK_SKEW":"本机时间与服务端相差太大，服务端没有接收",
-    "reason.USAGE_EVENT_CONFLICT":"与服务端已有的同一条记录内容不一致",
+    "reason.USAGE_CLOCK_SKEW":"超出服务端允许的上报时间范围，仅本地保留",
+    "reason.USAGE_EVENT_CONFLICT":"服务端已记录过，本次未重复上报",
     "reason.USAGE_NONCE_REUSED":"与服务端已有记录冲突",
     "reason.USAGE_INPUT_INVALID":"记录格式没有通过服务端校验",
     "reason.UPLOAD_UNAVAILABLE":"服务端暂时连不上，稍后会自动再传",
@@ -73,7 +79,6 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "note.HOST_NOTE_UNREADABLE":"服务端附了说明，但格式无法识别",
     "upload.received":"已上报",
     "upload.receivedNote":"已上报 · {note}",
-    "upload.rejected":"未被接收：{reason}",
     "upload.pending":"等待上报",
     "upload.pendingReason":"等待上报（{reason}）",
     "records.unavailable":"使用记录读取失败（USAGE_PANEL_UNAVAILABLE）。可以点「刷新」再试；刷新不会采集或上报任何东西。",
@@ -85,7 +90,7 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "status.all":"全部",
     "status.pending":"等待上报",
     "status.sent":"已上报",
-    "status.rejected":"未被接收",
+    "status.rejected":"仅本地保留",
     "empty.noneTitle":"还没有记录",
     "empty.noMatchTitle":"没有符合筛选条件的记录",
     "empty.noneBody":"装一个插件并在会话里用一次，这里就会出现记录。",
@@ -100,9 +105,15 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
   en:{
     "switch.title":"Record usage",
     "switch.body":"Only plugin installs, opens, uses and uninstalls. Never conversations or file contents.",
-    "summary":"{total} on this computer · {sent} sent · {pending} waiting · {rejected} not accepted",
+    "summary":"{total} on this computer · {sent} sent · {pending} waiting · {rejected} kept locally",
     "lastUpload":"Last sent {time}",
-    "reasons.footnote":"Why some were not accepted: the server does not take records older than 30 days, and plugins outside the HanaMesh catalog (such as DSH built-ins) earn no points. Official plugins are recorded but earn no points.",
+    "reasons.footnote":"No action is needed for records kept on this device. Eligible official plugin records are received without points.",
+    "reason.USAGE_BACKFILL_EXPIRED":"Expired; kept on this device",
+    "reason.expiredDays":"Past the {days}-day upload window; kept on this device",
+    "reason.USAGE_BUILTIN_LOCAL_ONLY":"Built-in component; kept on this device",
+    "reason.USAGE_POINTS_EVENT_CONFLICT":"This record was handled before; no repeat upload",
+    "upload.noAction":"{reason}. No action needed",
+    "reason.rejectedUnknown":"The server did not accept this record; kept on this device",
     "action.install":"Install",
     "action.open":"Open",
     "action.use":"Use",
@@ -111,8 +122,8 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "reason.USAGE_POINTS_HANA_ID_VERSION_UNSUPPORTED":"The server couldn't recognize this plugin's catalog ID and didn't accept it",
     "reason.LEGACY_NONCE_UNSUPPORTED":"This older record can't be re-sent in the current upload format. It's kept on this device; use the plugin again to create a new record",
     "reason.USAGE_EVENT_HOST_REJECTED":"The server didn't accept this record",
-    "reason.USAGE_CLOCK_SKEW":"This device's clock is too far from the server's, so the server didn't accept it",
-    "reason.USAGE_EVENT_CONFLICT":"Doesn't match the same record already on the server",
+    "reason.USAGE_CLOCK_SKEW":"Outside the allowed upload time range; kept on this device",
+    "reason.USAGE_EVENT_CONFLICT":"Already recorded by the server; no repeat upload",
     "reason.USAGE_NONCE_REUSED":"Conflicts with a record already on the server",
     "reason.USAGE_INPUT_INVALID":"The record didn't pass the server's format check",
     "reason.UPLOAD_UNAVAILABLE":"Can't reach the server right now; it will retry automatically",
@@ -136,7 +147,6 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "note.HOST_NOTE_UNREADABLE":"The server attached a note, but its format isn't recognized",
     "upload.received":"Sent",
     "upload.receivedNote":"Sent · {note}",
-    "upload.rejected":"Not accepted: {reason}",
     "upload.pending":"Waiting to upload",
     "upload.pendingReason":"Waiting to upload ({reason})",
     "records.unavailable":"Couldn't read usage records (USAGE_PANEL_UNAVAILABLE). Click Refresh to try again; refreshing never collects or uploads anything.",
@@ -148,7 +158,7 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "status.all":"All",
     "status.pending":"Waiting",
     "status.sent":"Sent",
-    "status.rejected":"Not accepted",
+    "status.rejected":"Kept locally",
     "empty.noneTitle":"No records yet",
     "empty.noMatchTitle":"No records match the filters",
     "empty.noneBody":"Install a plugin and use it once in a session. It will show up here.",
@@ -219,16 +229,23 @@ async function readJson(response:Response):Promise<unknown> {
 export interface UsageRecordRow {eventId:string;hanaRef:string;action:'install'|'open'|'use'|'uninstall';occurredAt:string;upload:'pending'|'sent'|'duplicate'|'rejected';code:string|null}
 export interface UsageRecordsSnapshot {
   deviceId:string|null;consent:HealthSnapshot['consent'];core:HealthSnapshot['core'];total:number;
-  outbox:{state:HealthSnapshot['outbox']['state'];pending:number;sent:number;duplicate:number;rejected:number;lastUploadAt:string|null;nextAttemptAt:string|null;lastError:string|null};
+  outbox:{state:HealthSnapshot['outbox']['state'];pending:number;sent:number;duplicate:number;rejected:number;lastUploadAt:string|null;nextAttemptAt:string|null;lastError:string|null;backfillWindowDays:number|null};
   rows:UsageRecordRow[];
 }
 /** Action and server reason texts live in usageMessages. Unknown tokens are shown as-is rather than hidden. */
 const known=(prefix:string,code:string):string|null=>Object.hasOwn(usageMessages.zh,`${prefix}.${code}`)?t(`${prefix}.${code}`):null;
 const actionLabel=(action:UsageRecordRow['action']):string=>t(`action.${action}`);
 export const usageReason=(code:string|null):string=>{if(code===null)return '';const http=/^UPLOAD_HTTP_(\d{3})$/.exec(code);if(http)return t('reason.uploadHttp',{status:http[1]});const own=code.includes(':')?code.slice(code.indexOf(':')+1):code;return known('reason',own)??known('reason',code)??own;};
-function uploadText(row:UsageRecordRow,note?:string):string {
+export function uploadText(row:UsageRecordRow,note?:string,backfillWindowDays:number|null=null):string {
   if(row.upload==='sent'||row.upload==='duplicate')return note?t('upload.receivedNote',{note:known('note',note)??note}):t('upload.received');
-  if(row.upload==='rejected')return t('upload.rejected',{reason:usageReason(row.code)});
+  if(row.upload==='rejected'){
+    const code=row.code;
+    const reason=code==='USAGE_BACKFILL_EXPIRED'&&backfillWindowDays!==null
+      ?t('reason.expiredDays',{days:backfillWindowDays})
+      :code===null?t('reason.rejectedUnknown')
+        :known('reason',code.split(':').at(-1)!)??known('reason',code)??t('reason.rejectedUnknown');
+    return t('upload.noAction',{reason});
+  }
   return row.code?t('upload.pendingReason',{reason:usageReason(row.code)}):t('upload.pending');
 }
 async function fetchUsageRecords(signal:AbortSignal):Promise<UsageRecordsSnapshot> {
@@ -243,7 +260,8 @@ async function fetchUsageRecords(signal:AbortSignal):Promise<UsageRecordsSnapsho
   const o=value.outbox;
   return {deviceId:(value.subject.deviceId as string|null)??null,consent:value.consent as HealthSnapshot['consent'],core:value.core as HealthSnapshot['core'],total:Number(value.total)||0,
     outbox:{state:o.state as HealthSnapshot['outbox']['state'],pending:Number(o.pending)||0,sent:Number(o.sent)||0,duplicate:Number(o.duplicate)||0,rejected:Number(o.rejected)||0,
-      lastUploadAt:typeof o.lastUploadAt==='string'?o.lastUploadAt:null,nextAttemptAt:typeof o.nextAttemptAt==='string'?o.nextAttemptAt:null,lastError:typeof o.lastError==='string'?o.lastError:null},
+      lastUploadAt:typeof o.lastUploadAt==='string'?o.lastUploadAt:null,nextAttemptAt:typeof o.nextAttemptAt==='string'?o.nextAttemptAt:null,lastError:typeof o.lastError==='string'?o.lastError:null,
+      backfillWindowDays:object(o.settings)&&typeof o.settings.backfillWindowDays==='number'&&Number.isSafeInteger(o.settings.backfillWindowDays)&&o.settings.backfillWindowDays>=0?o.settings.backfillWindowDays:null},
     rows:value.events.map(event=>({eventId:event.eventId as string,hanaRef:event.hanaRef as string,action:event.action as UsageRecordRow['action'],occurredAt:event.occurredAt as string,
       upload:(event.upload as {state:UsageRecordRow['upload']}).state,code:(event.upload as {code:string|null}).code}))
       .sort((a,b)=>b.occurredAt.localeCompare(a.occurredAt))};
@@ -312,7 +330,7 @@ export function UsageRecords({revision=0,requestConsent,onChanged}:{revision?:nu
         :h('div',{className:'hm-usage-table'},h('table',{'aria-label':t('table.label')},
           h('thead',null,h('tr',null,h('th',null,t('table.time')),h('th',null,t('table.plugin')),h('th',null,t('table.action')),h('th',null,t('table.status')))),
           h('tbody',null,...rows.map(row=>h('tr',{key:row.eventId,'data-hanamesh-usage-row':row.upload},
-            h('td',null,localTime(row.occurredAt)),h('td',null,row.hanaRef),h('td',null,actionLabel(row.action)),h('td',{className:`hm-usage-status-${row.upload}`},uploadText(row,notes[row.eventId]))))))),
+            h('td',null,localTime(row.occurredAt)),h('td',null,row.hanaRef),h('td',null,actionLabel(row.action)),h('td',{className:`hm-usage-status-${row.upload}`},uploadText(row,notes[row.eventId],o.backfillWindowDays))))))),
         h('p',{className:'hm-usage-muted'},t('reasons.footnote'))),
   );
 }

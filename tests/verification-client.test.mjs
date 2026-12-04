@@ -337,12 +337,12 @@ test('VCLIENT12 the Usage tab shows the records natively (no iframe) with their 
   assert.equal(nodes(h.tree).filter(node => node.type === 'iframe').length, 0);
   const all = text(h.tree);
   assert.match(all, /记录使用情况/);
-  assert.match(all, /本机 3 条 · 已上报 1 · 等待 1 · 未被接收 1/);
+  assert.match(all, /本机 3 条 · 已上报 1 · 等待 1 · 本机保留 1/);
   assert.match(all, /dsh-no-long-sit/); assert.match(all, /使用/); assert.match(all, /打开/); assert.match(all, /安装/);
-  assert.match(all, /未被接收：该插件不在 HanaMesh 目录里/);
-  assert.match(all, /没被接收的原因：超过 30 天的记录服务器不再收/);
+  assert.match(all, /该插件不在 HanaMesh 目录里.*无需处理/);
+  assert.match(all, /仅本机保留的记录无需处理/);
   assert.match(all, /已上报 · 官方插件不计积分/, 'host note read automatically once consent is on');
-  assert.deepEqual(nodes(nodes(h.tree).find(node=>node.props.role==='group'&&node.props['aria-label']==='按状态筛选')).filter(node=>node.type==='button').map(text),['全部','已上报','等待上报','未被接收']);
+  assert.deepEqual(nodes(nodes(h.tree).find(node=>node.props.role==='group'&&node.props['aria-label']==='按状态筛选')).filter(node=>node.type==='button').map(text),['全部','已上报','等待上报','仅本地保留']);
   assert.equal(nodes(h.tree).filter(node => ['details', 'input', 'textarea', 'select'].includes(node.type)).length, 0, 'no search, diagnostics fold or re-send controls');
   assert.doesNotMatch(all, /插件清单|已忽略|刷新|诊断|重发/);
   assert.equal(calls.filter(call => call.init?.method === 'POST').length, 0, 'reading the panel never writes');
@@ -376,8 +376,8 @@ test('VCLIENT12-en the Usage page follows the DSH language: English with no Chin
   const all = text(h.tree);
   assert.doesNotMatch(all.replace(/\.hm-usage[\s\S]*?\}\s/g, ''), /[一-鿿]/, 'no hard-coded Chinese remains on the English page');
   assert.match(all, /Record usage/);
-  assert.match(all, /3 on this computer · 1 sent · 1 waiting · 1 not accepted/);
-  assert.match(all, /Not accepted: This plugin isn't in the HanaMesh catalog/);
+  assert.match(all, /3 on this computer · 1 sent · 1 waiting · 1 kept locally/);
+  assert.match(all, /This plugin isn't in the HanaMesh catalog.*No action needed/);
   assert.match(all, /Sent · official plugins earn no points/);
   assert.equal(nodes(h.tree).filter(node => node.props.role === 'group' && node.props['aria-label'] === 'Filter by status').length, 1);
   const row = nodes(h.tree).find(node => node.props['data-hanamesh-usage-row'] === 'sent');

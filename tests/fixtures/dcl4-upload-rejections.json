@@ -1,0 +1,222 @@
+[
+  {
+    "package": "dsh-environment-tray",
+    "action": "install",
+    "source": "loader",
+    "occurredAt": "2026-10-15T17:07:11.574Z",
+    "version": "0.1.2",
+    "code": "USAGE_EVENT_HOST_REJECTED:USAGE_POINTS_HANA_REF_UNRESOLVED",
+    "attempts": 6,
+    "attemptedAt": "2026-10-15T18:49:17.179Z",
+    "expected": "catalog"
+  },
+  {
+    "package": "dsh-jumpserver",
+    "action": "open",
+    "source": "seat",
+    "occurredAt": "2026-11-01T22:37:18.451Z",
+    "version": null,
+    "code": "USAGE_CLOCK_SKEW",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "expired"
+  },
+  {
+    "package": "@hanamesh/dsh-app-host",
+    "action": "open",
+    "source": "seat",
+    "occurredAt": "2026-11-01T22:37:31.507Z",
+    "version": null,
+    "code": "USAGE_CLOCK_SKEW",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "expired"
+  },
+  {
+    "package": "@hanamesh/dsh-app-host",
+    "action": "open",
+    "source": "seat",
+    "occurredAt": "2026-11-01T22:37:39.725Z",
+    "version": null,
+    "code": "USAGE_CLOCK_SKEW",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "expired"
+  },
+  {
+    "package": "@hanamesh/dsh-app-host",
+    "action": "open",
+    "source": "seat",
+    "occurredAt": "2026-11-01T22:37:41.359Z",
+    "version": null,
+    "code": "USAGE_CLOCK_SKEW",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "expired"
+  },
+  {
+    "package": "hanamesh-usage",
+    "action": "open",
+    "source": "seat",
+    "occurredAt": "2026-11-01T22:37:52.288Z",
+    "version": null,
+    "code": "USAGE_CLOCK_SKEW",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "expired"
+  },
+  {
+    "package": "hanamesh-core",
+    "action": "open",
+    "source": "seat",
+    "occurredAt": "2026-11-01T22:38:07.045Z",
+    "version": null,
+    "code": "USAGE_CLOCK_SKEW",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "expired"
+  },
+  {
+    "package": "@hanamesh/brand-locales",
+    "action": "install",
+    "source": "loader",
+    "occurredAt": "2026-12-04T11:14:32.174Z",
+    "version": "0.2.0",
+    "code": "USAGE_EVENT_HOST_REJECTED:USAGE_POINTS_EVENT_CONFLICT",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "built-in"
+  },
+  {
+    "package": "@hanamesh/core",
+    "action": "install",
+    "source": "loader",
+    "occurredAt": "2026-12-04T11:14:32.174Z",
+    "version": "0.4.0",
+    "code": "USAGE_EVENT_CONFLICT",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "recorded"
+  },
+  {
+    "package": "@hanamesh/market",
+    "action": "install",
+    "source": "loader",
+    "occurredAt": "2026-12-04T11:14:32.174Z",
+    "version": "0.3.1",
+    "code": "USAGE_EVENT_CONFLICT",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "recorded"
+  },
+  {
+    "package": "@hanamesh/theme",
+    "action": "install",
+    "source": "loader",
+    "occurredAt": "2026-12-04T11:14:32.174Z",
+    "version": "0.2.1",
+    "code": "USAGE_EVENT_CONFLICT",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "recorded"
+  },
+  {
+    "package": "@hanamesh/usage",
+    "action": "install",
+    "source": "loader",
+    "occurredAt": "2026-12-04T11:14:32.174Z",
+    "version": "0.4.0",
+    "code": "USAGE_EVENT_CONFLICT",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "recorded"
+  },
+  {
+    "package": "dsh-taiwind",
+    "action": "install",
+    "source": "loader",
+    "occurredAt": "2026-12-04T11:14:32.174Z",
+    "version": "0.3.6",
+    "code": "USAGE_EVENT_HOST_REJECTED:USAGE_POINTS_EVENT_CONFLICT",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "built-in"
+  },
+  {
+    "package": "dsh-tauri",
+    "action": "install",
+    "source": "loader",
+    "occurredAt": "2026-12-04T11:14:32.174Z",
+    "version": "1.0.0",
+    "code": "USAGE_EVENT_HOST_REJECTED:USAGE_POINTS_EVENT_CONFLICT",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "built-in"
+  },
+  {
+    "package": "dsh-tauri-archive",
+    "action": "install",
+    "source": "loader",
+    "occurredAt": "2026-12-04T11:14:32.174Z",
+    "version": "1.0.0",
+    "code": "USAGE_EVENT_HOST_REJECTED:USAGE_POINTS_EVENT_CONFLICT",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "built-in"
+  },
+  {
+    "package": "dsh-tauri-extension",
+    "action": "install",
+    "source": "loader",
+    "occurredAt": "2026-12-04T11:14:32.174Z",
+    "version": "1.0.0",
+    "code": "USAGE_EVENT_HOST_REJECTED:USAGE_POINTS_EVENT_CONFLICT",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "built-in"
+  },
+  {
+    "package": "dsh-tauri-model",
+    "action": "install",
+    "source": "loader",
+    "occurredAt": "2026-12-04T11:14:32.174Z",
+    "version": "1.0.0",
+    "code": "USAGE_EVENT_HOST_REJECTED:USAGE_POINTS_EVENT_CONFLICT",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "built-in"
+  },
+  {
+    "package": "dsh-tauri-notification",
+    "action": "install",
+    "source": "loader",
+    "occurredAt": "2026-12-04T11:14:32.174Z",
+    "version": "1.0.0",
+    "code": "USAGE_EVENT_HOST_REJECTED:USAGE_POINTS_EVENT_CONFLICT",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "built-in"
+  },
+  {
+    "package": "dsh-tauri-remote",
+    "action": "install",
+    "source": "loader",
+    "occurredAt": "2026-12-04T11:14:32.174Z",
+    "version": "0.6.7",
+    "code": "USAGE_EVENT_HOST_REJECTED:USAGE_POINTS_EVENT_CONFLICT",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "built-in"
+  },
+  {
+    "package": "dsh-tauri-ui",
+    "action": "install",
+    "source": "loader",
+    "occurredAt": "2026-12-04T11:14:32.174Z",
+    "version": "1.0.0",
+    "code": "USAGE_EVENT_HOST_REJECTED:USAGE_POINTS_EVENT_CONFLICT",
+    "attempts": 1,
+    "attemptedAt": "2026-12-04T11:17:38.052Z",
+    "expected": "built-in"
+  }
+]
