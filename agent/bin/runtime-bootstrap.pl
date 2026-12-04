@@ -13,6 +13,9 @@ my $arch=$machine eq 'x86_64'?'x64':'arm64';my $platform=lc($os)."-$arch";
 open my $recipe_f,'<:raw',"$plugin/bin/node-runtime.json" or fail('RUNTIME_RECIPE_UNAVAILABLE');my $recipe;{local $/;$recipe=$json->decode(<$recipe_f>);}close $recipe_f;
 fail('RUNTIME_RECIPE_INVALID') unless $recipe->{version} eq '24.13.1'&&$recipe->{downloadOrigin} eq 'https://nodejs.org';
 my $target=$recipe->{platforms}{$platform};fail('RUNTIME_RECIPE_INVALID') unless ref($target) eq 'HASH'&&$target->{sha256}=~/^[a-f0-9]{64}$/&&$target->{bytes}=~/^[1-9][0-9]*$/&&$target->{archiveFormat} eq 'tar.xz';
+# Earlier macOS launchers recorded the pinned .tar.gz digest in the same cache.
+my $legacy_gzip_sha=$os eq 'Darwin'?$target->{legacyGzipSha256}:undef;
+fail('RUNTIME_RECIPE_INVALID') if $os eq 'Darwin'&&(!defined($legacy_gzip_sha)||$legacy_gzip_sha!~/^[a-f0-9]{64}$/);
 my $spec={sha=>$target->{sha256},bytes=>0+$target->{bytes}};my $base="$shared/runtime";my $cache="$base/node-v24.13.1-$platform";my $node="$cache/bin/node";my $statefile="$cache/prepare-state.json";my $lockfile="$cache/prepare.lock";
 sub stamp {my $t=time();return strftime('%Y-%m-%dT%H:%M:%S',gmtime(int($t))).sprintf('.%03dZ',int(1000*($t-int($t))));}
 sub textfile {my($path)=@_;open my $f,'<:raw',$path or fail('RUNTIME_STATE_UNAVAILABLE');local $/;my $v=<$f>;close $f;return $v;}
@@ -24,7 +27,7 @@ sub ready {
  safe_paths();return 0 unless -e $node;
  fail('HANAMESH_NODE_RUNTIME_REQUIRED') unless -f $node&&-x $node;
  my $archive=textfile("$cache/archive.sha256");$archive=~s/\s+$//;
- fail('HANAMESH_NODE_RUNTIME_CHECKSUM_MISMATCH') unless $archive eq $spec->{sha};
+ fail('HANAMESH_NODE_RUNTIME_CHECKSUM_MISMATCH') unless $archive eq $spec->{sha}||(defined($legacy_gzip_sha)&&$archive eq $legacy_gzip_sha);
  my $hash=textfile("$cache/node.sha256");$hash=~s/\s+$//;fail('HANAMESH_NODE_RUNTIME_CHECKSUM_MISMATCH') unless $hash eq filehash($node).'  bin/node';
  open my $p,'-|',$node,'--version' or fail('HANAMESH_NODE_RUNTIME_VERSION_MISMATCH');my $v=<$p>;close $p or fail('HANAMESH_NODE_RUNTIME_VERSION_MISMATCH');chomp $v;fail('HANAMESH_NODE_RUNTIME_VERSION_MISMATCH') unless $v eq 'v24.13.1';return 1;
 }
