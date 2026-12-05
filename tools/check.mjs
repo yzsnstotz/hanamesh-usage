@@ -16,7 +16,7 @@ const closureTree=JSON.parse(closure.stdout);
 for(const entry of Array.isArray(closureTree)?closureTree:[closureTree])assert.deepEqual(entry.problems??[],[]);
 const physical=assertPhysicalClosure(process.cwd(),pkg,lock);
 console.log(JSON.stringify({closureManager:pnpmLayout?'pnpm':'npm',...physical}));
-assert.equal(pkg.name,'@hanamesh/usage');assert.equal(pkg.version,'0.4.1');assert.equal(pkg.private,undefined);assert.equal(pkg.license,'MIT');
+assert.equal(pkg.name,'@hanamesh/usage');assert.equal(pkg.version,'0.5.0');assert.equal(pkg.private,undefined);assert.equal(pkg.license,'MIT');
 assert.deepEqual(pkg.dependencies??{},{});assert.equal(Object.keys(pkg.peerDependencies).filter(name=>name.startsWith('@hanamesh/')||name.startsWith('hanamesh-')).length,0);
 assert.equal(pkg.dsh?.bundle?.patch,'./profile/cordis.patch.yml');assert.equal(pkg.dsh?.client?.platform,'web');assert.equal(pkg.exports['./client'].default,'./lib/client.js');assert(pkg.files.includes('profile'));assert(existsSync(pkg.dsh.bundle.patch));
 // Runtime has no HanaMesh SDK dependency; tests consume the exact packed Core public fixtures.
@@ -54,8 +54,9 @@ for(const p of sources){
    assert.deepEqual(calls,['path','path'],`client fetch calls go through its own authenticated bridge ${p}`);
    assert.doesNotMatch(s,/verificationPath|UsageVerificationPanel|fetchUsageVerification/);
    const local=[...s.matchAll(/\bawait usageFetch\(([^,]+),/g)].map(match=>match[1]);
-   assert.deepEqual(local,["'api/hanamesh/usage/panel'","'api/hanamesh/usage/panel/remote'"],`normal calls stay on their own authenticated routes ${p}`);
-   assert.equal((s.match(/\busageFetch\(/g)??[]).length,3,`no extra local control fetch caller ${p}`);
+   assert.deepEqual(local,["'api/hanamesh/usage/panel'","'api/hanamesh/usage/panel/contributions'+query","'api/hanamesh/usage/panel/remote'"],`normal calls stay on their own authenticated routes ${p}`);
+   assert.match(s,/const query=cursor===null\?'':'\?'\+new URLSearchParams\(\{cursor\}\);/,`contribution pagination encodes only the cursor ${p}`);
+   assert.equal((s.match(/\busageFetch\(/g)??[]).length,4,`no extra local control fetch caller ${p}`);
    assert.match(s,/method:'GET'/);assert.doesNotMatch(s,/https?:|ctx\.get\(/);
  }else assert.doesNotMatch(s,/\bfetch\s*\(/,`outbound fetch ${p}`);
  assert.doesNotMatch(s,/\bconsole\.(?:log|error|warn)\s*\(/,`boundary ${p}`);

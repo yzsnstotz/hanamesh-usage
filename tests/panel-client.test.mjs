@@ -24,3 +24,9 @@ test('normal client export contributes exactly its HanaMesh tab',async()=>{
 test('legacy pending disposition gives a readable retained-data explanation',()=>{
  const client=materialize();const text=client.usageReason('LEGACY_NONCE_UNSUPPORTED');assert.match(text,/已保留本机/);assert.match(text,/再次使用插件/);assert.notEqual(text,'LEGACY_NONCE_UNSUPPORTED');
 });
+
+test('upload summary surfaces paused reasons without reporting a healthy state',()=>{
+  const {uploadStatus}=materialize();
+  assert.match(uploadStatus({state:'unconfirmed',lastUploadAt:null,lastError:'USAGE_STORAGE_UNAVAILABLE'}),/上报暂停.*存储结果未知/);
+  assert.match(uploadStatus({state:'idle',lastUploadAt:null,lastError:null}),/正常上报/);
+});

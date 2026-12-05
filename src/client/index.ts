@@ -1,4 +1,5 @@
 import { createElement as h, useEffect, useState, useRef } from 'react';
+import type { ContributionPage } from '../host/contribution-page.js';
 
 /** Public Settings Slot subset used here; mirrors the frozen platform contract. */
 interface SettingsSlots {
@@ -35,6 +36,23 @@ interface UsageLocale {
  * zh and en are provided; DSH resolves other languages through its fallback chain, which ends at English. */
 export const usageMessages:Record<'zh'|'en',Record<string,string>>={
   zh:{
+    "upload.healthy":"● 正常上报",
+    "upload.running":"● 正在上报",
+    "upload.paused":"上报暂停",
+    "upload.pauseUnknown":"暂时无法继续上报",
+    "metric.total":"本机记录",
+    "metric.received":"已上报",
+    "metric.pending":"等待上报",
+    "metric.rejected":"未被接收",
+    "metric.why":"为什么",
+    "contribution.title":"近 30 天贡献",
+    "contribution.account":"账号 · 最近 30 个完整 UTC 日",
+    "contribution.device":"本机 · 最近 30 个完整 UTC 日",
+    "contribution.empty":"这段时间没有贡献记录",
+    "contribution.devices":"设备",
+    "contribution.more":"加载更多",
+    "contribution.failed":"无法读取这一页",
+    "detail.title":"本机记录明细 · {count}",
     "switch.title":"记录使用情况",
     "switch.body":"只记录插件的安装、打开、使用和卸载，不含对话和文件内容。",
     "summary":"本机 {total} 条 · 已上报 {sent} · 等待 {pending} · 本机保留 {rejected}",
@@ -103,6 +121,23 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "nav.label":"使用记录",
   },
   en:{
+    "upload.healthy":"● Uploads operating normally",
+    "upload.running":"● Uploading",
+    "upload.paused":"Uploads paused",
+    "upload.pauseUnknown":"Uploads are temporarily unavailable",
+    "metric.total":"On this device",
+    "metric.received":"Received",
+    "metric.pending":"Waiting to upload",
+    "metric.rejected":"Not accepted",
+    "metric.why":"Why?",
+    "contribution.title":"Contributions over 30 days",
+    "contribution.account":"Account · Last 30 full UTC days",
+    "contribution.device":"This device · Last 30 full UTC days",
+    "contribution.empty":"No contributions in this period",
+    "contribution.devices":"Devices",
+    "contribution.more":"Load more",
+    "contribution.failed":"Could not load this page",
+    "detail.title":"Local record details · {count}",
     "switch.title":"Record usage",
     "switch.body":"Only plugin installs, opens, uses and uninstalls. Never conversations or file contents.",
     "summary":"{total} on this computer · {sent} sent · {pending} waiting · {rejected} kept locally",
@@ -260,11 +295,65 @@ async function fetchUsageRecords(signal:AbortSignal):Promise<UsageRecordsSnapsho
   const o=value.outbox;
   return {deviceId:(value.subject.deviceId as string|null)??null,consent:value.consent as HealthSnapshot['consent'],core:value.core as HealthSnapshot['core'],total:Number(value.total)||0,
     outbox:{state:o.state as HealthSnapshot['outbox']['state'],pending:Number(o.pending)||0,sent:Number(o.sent)||0,duplicate:Number(o.duplicate)||0,rejected:Number(o.rejected)||0,
-      lastUploadAt:typeof o.lastUploadAt==='string'?o.lastUploadAt:null,nextAttemptAt:typeof o.nextAttemptAt==='string'?o.nextAttemptAt:null,lastError:typeof o.lastError==='string'?o.lastError:null,
+      lastUploadAt:typeof o.lastUploadAt==='string'?o.lastUploadAt:null,nextAttemptAt:typeof o.nextAttemptAt==='string'?o.nextAttemptAt:null,lastError:typeof o.lastError==='string'&&deliveryCode(o.lastError)?o.lastError:null,
       backfillWindowDays:object(o.settings)&&typeof o.settings.backfillWindowDays==='number'&&Number.isSafeInteger(o.settings.backfillWindowDays)&&o.settings.backfillWindowDays>=0?o.settings.backfillWindowDays:null},
     rows:value.events.map(event=>({eventId:event.eventId as string,hanaRef:event.hanaRef as string,action:event.action as UsageRecordRow['action'],occurredAt:event.occurredAt as string,
       upload:(event.upload as {state:UsageRecordRow['upload']}).state,code:(event.upload as {code:string|null}).code}))
       .sort((a,b)=>b.occurredAt.localeCompare(a.occurredAt))};
+}
+async function fetchContributionPage(cursor:string|null,signal:AbortSignal):Promise<ContributionPage|null> {
+  const query=cursor===null?'':'?'+new URLSearchParams({cursor});
+  const response=await usageFetch('api/hanamesh/usage/panel/contributions'+query,{method:'GET',credentials:'same-origin',cache:'no-store',signal});
+  if(!response.ok)throw new Error('CONTRIBUTIONS_UNAVAILABLE');
+  const value=await readJson(response);
+  if(value===null)return null;
+  const count=(input:unknown)=>typeof input==='number'&&Number.isSafeInteger(input)&&input>=0;
+  if(!object(value)||(value.scope!=='account'&&value.scope!=='device')||
+    !(value.next===null||typeof value.next==='string'&&value.next.length>0&&value.next!==cursor)||
+    !Array.isArray(value.rows)||!value.rows.every(row=>object(row)&&typeof row.hanaRef==='string'&&count(row.devices)&&
+      object(row.actions)&&[row.actions.install,row.actions.open,row.actions.use,row.actions.uninstall].every(count)))
+    throw new Error('USAGE_INVALID_RESPONSE');
+  return {scope:value.scope,rows:value.rows,next:value.next};
+}
+export function uploadStatus(outbox:Pick<UsageRecordsSnapshot['outbox'],'state'|'lastError'|'lastUploadAt'>):string {
+  if(['backoff','offline','stopped','unconfirmed'].includes(outbox.state)){
+    return t('upload.paused')+' · '+(usageReason(outbox.lastError)||t('upload.pauseUnknown'));
+  }
+  const label=t(outbox.state==='uploading'?'upload.running':'upload.healthy');
+  return outbox.lastUploadAt?label+' · '+t('lastUpload',{time:clockTime(outbox.lastUploadAt)}):label;
+}
+function ContributionTable({revision}:{revision:number}) {
+  const [page,setPage]=useState<ContributionPage|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [failed,setFailed]=useState(false);
+  const current=useRef<AbortController|null>(null);
+  const read=(cursor:string|null)=>{
+    current.current?.abort();
+    const controller=new AbortController();current.current=controller;
+    setBusy(true);setFailed(false);
+    void fetchContributionPage(cursor,controller.signal).then(value=>{
+      if(controller.signal.aborted)return;
+      if(cursor!==null){
+        if(value===null||page===null||value.scope!==page.scope){setFailed(true);return;}
+        const known=new Set(page.rows.map(row=>row.hanaRef));
+        setPage({...value,rows:[...page.rows,...value.rows.filter(row=>!known.has(row.hanaRef))]});
+      }else setPage(value);
+    },()=>{if(!controller.signal.aborted)setFailed(true);})
+      .finally(()=>{if(!controller.signal.aborted)setBusy(false);});
+  };
+  useEffect(()=>{setPage(null);read(null);return()=>current.current?.abort();},[revision]);
+  return h('section',{className:'hm-usage-card','aria-busy':busy},
+    h('h2',null,t('contribution.title')),
+    page===null
+      ?h('p',null,busy?t('common.loading'):'—')
+      :h('p',null,t(`contribution.${page.scope}`)),
+    page&&page.rows.length===0?h('p',null,t('contribution.empty')):null,
+    page&&page.rows.length>0?h('div',{className:'hm-usage-table'},h('table',{'aria-label':t('contribution.title')},
+      h('thead',null,h('tr',null,...['table.plugin','action.install','action.open','action.use','action.uninstall','contribution.devices'].map(key=>h('th',{key,scope:'col'},t(key))))),
+      h('tbody',null,...page.rows.map(row=>h('tr',{key:row.hanaRef},h('th',{scope:'row'},row.hanaRef),
+        ...[row.actions.install,row.actions.open,row.actions.use,row.actions.uninstall,row.devices].map((count,index)=>h('td',{key:index},count.toLocaleString(language())))))))):null,
+    failed?h('p',{role:'status'},t('contribution.failed')):null,
+    page&&page.next!==null?h('button',{type:'button',disabled:busy,onClick:()=>read(page.next)},t('contribution.more')):null);
 }
 interface RemoteView {state:'available'|'unknown'|'offline';total:number|null;code:string|null;notes:Record<string,string>}
 async function fetchRemoteRecords(signal:AbortSignal):Promise<RemoteView> {
@@ -316,22 +405,24 @@ export function UsageRecords({revision=0,requestConsent,onChanged}:{revision?:nu
   const rows=visibleUsageRows(snapshot.rows,status);
   const o=snapshot.outbox;
   return h('div',{'data-hanamesh-usage-records':'ready',className:'hm-usage-stack'},
-    h('section',{className:'hm-usage-card hm-usage-switch'},
-      h('div',null,h('h2',{id:'hm-usage-switch-title'},t('switch.title')),h('p',null,snapshot.core!=='present'?t('consent.noCore'):t('switch.body'))),
-      h('button',{type:'button',role:'switch','aria-checked':granted,'aria-labelledby':'hm-usage-switch-title','data-hanamesh-usage-consent':snapshot.consent,disabled:!canSwitch,onClick:()=>void toggle(),className:'hm-usage-toggle'},h('span',{'aria-hidden':true}))),
-    !granted
-      ?h('section',{className:'hm-usage-card hm-usage-empty'},h('b',null,t('empty.offTitle')),h('p',null,t('empty.offBody')))
-      :h('section',{className:'hm-usage-card'},
-        h('div',{className:'hm-usage-head'},
-          h('h2',{'data-hanamesh-usage-outbox':o.state},t('summary',{total:snapshot.total,sent:o.sent+o.duplicate,pending:o.pending,rejected:o.rejected})),
-          o.lastUploadAt?h('span',{className:'hm-usage-muted'},t('lastUpload',{time:clockTime(o.lastUploadAt)})):null),
+    h('section',{className:'hm-usage-card'},
+      h('div',{className:'hm-usage-switch'},
+        h('div',null,h('h2',{id:'hm-usage-switch-title'},t('switch.title')),h('p',null,snapshot.core!=='present'?t('consent.noCore'):t('switch.body'))),
+        h('button',{type:'button',role:'switch','aria-checked':granted,'aria-labelledby':'hm-usage-switch-title','data-hanamesh-usage-consent':snapshot.consent,disabled:!canSwitch,onClick:()=>void toggle(),className:'hm-usage-toggle'},h('span',{'aria-hidden':true}))),
+      granted?h('p',{role:'status','data-hanamesh-usage-outbox':o.state},uploadStatus(o)):h('div',null,h('b',null,t('empty.offTitle')),h('p',null,t('empty.offBody'))),
+      granted?h('dl',{className:'hm-usage-metrics'},...[['total',snapshot.total],['received',o.sent+o.duplicate],['pending',o.pending],['rejected',o.rejected]].map(([key,count])=>
+        h('div',{key},h('dt',null,t(`metric.${key}`)),h('dd',null,Number(count).toLocaleString(language())),
+          key==='rejected'?h('details',null,h('summary',null,t('metric.why')),h('p',null,t('reasons.footnote'))):null))):null),
+    granted?h(ContributionTable,{revision}):null,
+    granted?h('details',{className:'hm-usage-card'},
+        h('summary',null,t('detail.title',{count:snapshot.total})),
         h('div',{role:'group','aria-label':t('status.label'),className:'hm-usage-chips'},...usageStatusFilters.map(value=>h('button',{key:value,type:'button','aria-pressed':status===value,onClick:()=>setStatus(value)},t(`status.${value}`)))),
         rows.length===0?h('div',{className:'hm-usage-empty'},h('b',null,snapshot.rows.length===0?t('empty.noneTitle'):t('empty.noMatchTitle')),snapshot.rows.length===0?h('p',null,t('empty.noneBody')):null)
-        :h('div',{className:'hm-usage-table'},h('table',{'aria-label':t('table.label')},
+        :h('div',{className:'hm-usage-table'},h('table',{'aria-label':t('table.label'),className:'hm-usage-local'},
           h('thead',null,h('tr',null,h('th',null,t('table.time')),h('th',null,t('table.plugin')),h('th',null,t('table.action')),h('th',null,t('table.status')))),
           h('tbody',null,...rows.map(row=>h('tr',{key:row.eventId,'data-hanamesh-usage-row':row.upload},
-            h('td',null,localTime(row.occurredAt)),h('td',null,row.hanaRef),h('td',null,actionLabel(row.action)),h('td',{className:`hm-usage-status-${row.upload}`},uploadText(row,notes[row.eventId],o.backfillWindowDays))))))),
-        h('p',{className:'hm-usage-muted'},t('reasons.footnote'))),
+            h('td',null,localTime(row.occurredAt)),h('td',null,row.hanaRef),h('td',null,actionLabel(row.action)),h('td',{className:`hm-usage-status-${row.upload}`},uploadText(row,notes[row.eventId],o.backfillWindowDays)))))))):null,
+
   );
 }
 
@@ -342,9 +433,10 @@ const usagePageStyles=`
 .hm-usage-page button,.hm-usage-page input{font:inherit;color:inherit;max-width:100%;border:1px solid var(--dsw-alias-border-l2,#8993a5);border-radius:10px;background:var(--dsw-alias-bg-layer-2,Canvas);padding:6px 12px}.hm-usage-page button{cursor:pointer}.hm-usage-page button:disabled{opacity:.5;cursor:default}.hm-usage-page :focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#0891b2);outline-offset:2px}
 .hm-usage-card{padding:16px 20px;border:1px solid var(--dsw-alias-border-l1,#8993a5);border-radius:14px;background:var(--dsw-alias-bg-layer-2,Canvas);min-width:0}.hm-usage-switch{display:flex;align-items:center;justify-content:space-between;gap:16px}
 .hm-usage-page .hm-usage-toggle{flex:none;position:relative;width:40px;height:22px;padding:0;border-radius:999px;border:0;background:var(--dsw-alias-border-l2,#8993a5)}.hm-usage-toggle span{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--dsw-alias-bg-base,Canvas);transition:left .15s}.hm-usage-page .hm-usage-toggle[aria-checked=true]{background:var(--dsw-alias-brand-primary,#0891b2)}.hm-usage-toggle[aria-checked=true] span{left:21px}
-.hm-usage-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}.hm-usage-muted{font-size:12px;color:var(--dsw-alias-label-tertiary,CanvasText)}
+.hm-usage-muted{font-size:12px;color:var(--dsw-alias-label-tertiary,CanvasText)}
 .hm-usage-chips{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}.hm-usage-page .hm-usage-chips button{border-radius:999px;padding:3px 12px;font-size:13px;background:transparent}.hm-usage-page .hm-usage-chips button[aria-pressed=true]{border-color:var(--dsw-alias-brand-primary,#0891b2);color:var(--dsw-alias-brand-primary,#0891b2)}
 .hm-usage-table{overflow:auto}.hm-usage-page table{border-collapse:collapse;width:100%;font-size:13px}.hm-usage-page th{text-align:left;color:var(--dsw-alias-label-tertiary,CanvasText);font-weight:500;background:var(--dsw-alias-bg-layer-1,Canvas)}.hm-usage-page th,.hm-usage-page td{padding:10px 12px;border-bottom:1px solid var(--dsw-alias-border-l1,#8993a5);overflow-wrap:anywhere}.hm-usage-status-sent,.hm-usage-status-duplicate{color:var(--dsw-alias-state-success-primary,#16a34a)}
+.hm-usage-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:12px;margin:12px 0 0}.hm-usage-metrics dd{margin:0;font-size:20px;font-weight:600}.hm-usage-page summary{cursor:pointer}.hm-usage-local :is(td,th):is(:nth-child(1),:nth-child(3)){white-space:nowrap}
 .hm-usage-empty{padding:28px 12px;text-align:center;display:grid;justify-items:center;gap:6px}
 @media(max-width:640px){.hm-usage-card{padding:14px}.hm-usage-page table{min-width:560px}.hm-usage-page th,.hm-usage-page td{padding:8px 6px}}`;
 

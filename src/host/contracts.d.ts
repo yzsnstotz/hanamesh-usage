@@ -1,4 +1,5 @@
 import type { Filter, QueryResult, UploadState, UsageEvent, UsageReceipt } from '../core/index.js';
+import type { ContributionPage } from './contribution-page.js';
 import type {} from '@deepseek-ai/dsh-agent';
 import type {} from '@deepseek-ai/dsh-session-persistence';
 export interface Config {
@@ -53,10 +54,12 @@ export interface RemoteSnapshot {
   code:'CORE_UNAVAILABLE'|'DEVICE_UNAVAILABLE'|'SERVER_ORIGIN_UNAVAILABLE'|'REMOTE_UNAUTHORIZED'|'REMOTE_UNAVAILABLE'|'REMOTE_RESPONSE_INVALID'|null;
   httpStatus:number|null; checkedAt:string;
 }
+export type { ContributionPage } from './contribution-page.js';
 export interface UsageService {
   observeCollection(): Promise<CollectionObservation>;
   /** Read-only, user-triggered: never writes local state and never collects. */
   remote(): Promise<RemoteSnapshot>;
+  contributions(cursor:string|null, signal?:AbortSignal): Promise<ContributionPage|null>;
   query(filter?: Filter): QueryResult;
   export(filter?: Filter): QueryResult;
   events(filter?: {state?: UploadState; limit?: number; after?: string}): {total:number;events:UsageEvent[]};

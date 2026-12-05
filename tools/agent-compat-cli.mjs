@@ -44,11 +44,14 @@ try {
   const selected=await codexCommand({...env,PATH:join(prefix,'node_modules/.bin')+delimiter+env.PATH});
   const oldPath=env.PATH;env.PATH=join(prefix,'node_modules/.bin')+delimiter+env.PATH;
   assert.equal(run('runtime official Codex entry',selected.file,[...selected.args,'--version']).trim(),result.codex);env.PATH=oldPath;
-  // Obtain one pinned public Core artifact; verify before unpacking it, never read a sibling repo.
-  const core=join(root,'core-0.3.28.tgz');
-  const response=await fetch('https://registry.npmjs.org/@hanamesh/core/-/core-0.3.28.tgz',{redirect:'error'});assert.ok(response.ok);
-  const bytes=Buffer.from(await response.arrayBuffer());
-  assert.equal(createHash('sha512').update(bytes).digest('base64'),'J0s6ffDqfUlMQvfrjfGpPEmwQIvMPicIv7NLyhNix3wDZDvlATjoK0KOwrCjvKib3MIeq9v+TegJlZ4gTXzPlQ==');await writeFile(core,bytes);
+  // The default compatibility lane uses the original published Core. A release gate may supply its frozen artifact.
+  let core=process.argv[3]===undefined ? null : resolve(process.argv[3]);
+  if(core===null){
+   core=join(root,'core-0.3.28.tgz');
+   const response=await fetch('https://registry.npmjs.org/@hanamesh/core/-/core-0.3.28.tgz',{redirect:'error'});assert.ok(response.ok);
+   const bytes=Buffer.from(await response.arrayBuffer());
+   assert.equal(createHash('sha512').update(bytes).digest('base64'),'J0s6ffDqfUlMQvfrjfGpPEmwQIvMPicIv7NLyhNix3wDZDvlATjoK0KOwrCjvKib3MIeq9v+TegJlZ4gTXzPlQ==');await writeFile(core,bytes);
+  }
   const plugin=join(root,'plugin with spaces');
   run('package composite plugin',process.execPath,[resolve('tools/package-agent.mjs'),core,plugin],process.cwd());
   await cli('@anthropic-ai/claude-code',['plugin','validate',plugin]);

@@ -41,12 +41,28 @@ test('panel with unavailable signer key never labels a stored signature verified
 });
 test('read-only authenticated panel route exposes independent statuses and rejects write/filter misuse',async()=>{
   const h=await fixtureHost({publicKey:key,eventSnapshot:{schemaVersion:1,events:[event()],withdrawal:null,inventory:{last:null}}});
-  const routes=new Map(),disposers=[];
-  mountTransport({connection:{fetch:{register:route=>{routes.set(route.path,route);return async()=>routes.delete(route.path);}}},effect:fn=>disposers.push(fn())},h.api);
-  const panelPath='/api/hanamesh/usage/panel';
-  function request(suffix='',method='GET'){return routes.get(panelPath).fetch(new Request('http://127.0.0.1'+panelPath+suffix,{method}));}
+  const routes=new Map(),disposers=[],contributionReads=[];
+  const first={scope:'device',rows:[],next:'1796342400000~next'};
+  const last={scope:'device',rows:[{hanaRef:'ordinary-plugin',devices:1,actions:{install:0,open:0,use:1,uninstall:0}}],next:null};
+  const api={...h.api,contributions:async(cursor,signal)=>{
+    assert(signal instanceof AbortSignal);
+    contributionReads.push(cursor);
+    return cursor===null?first:last;
+  }};
+  mountTransport({connection:{fetch:{register:route=>{routes.set(route.path,route);return async()=>routes.delete(route.path);}}},effect:fn=>disposers.push(fn())},api);
+  const panelPath='/api/hanamesh/usage/panel',contributionPath=panelPath+'/contributions';
+  function request(suffix='',method='GET',path=panelPath){return routes.get(path).fetch(new Request('http://127.0.0.1'+path+suffix,{method}));}
   try{
-    assert.deepEqual([...routes.keys()].filter(path=>path.startsWith(panelPath)),[panelPath,panelPath+'/remote']);
+    assert.deepEqual([...routes.keys()].filter(path=>path.startsWith(panelPath)),[panelPath,panelPath+'/remote',contributionPath]);
+    assert.deepEqual(routes.get(contributionPath).methods,['GET']);
+    assert.equal((await request('','POST',contributionPath)).status,405);
+    for(const query of ['?cursor=bad','?principalId=someone','?cursor=1796342400000~next&cursor=1796342400000~other'])
+      assert.equal((await request(query,'GET',contributionPath)).status,400);
+    assert.deepEqual(contributionReads,[]);
+    const page=await request('','GET',contributionPath);
+    assert.equal(page.headers.get('cache-control'),'no-store');assert.deepEqual(await page.json(),first);
+    assert.deepEqual(await (await request('?'+new URLSearchParams({cursor:first.next}),'GET',contributionPath)).json(),last);
+    assert.deepEqual(contributionReads,[null,first.next]);
     assert.equal((await request('', 'POST')).status,405);assert.equal((await request('?prompt=forbidden')).status,400);
     const response=await request();assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');
     assert.equal(response.headers.get('content-type'),'application/json; charset=utf-8');
