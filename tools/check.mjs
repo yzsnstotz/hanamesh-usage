@@ -54,8 +54,9 @@ for(const p of sources){
    assert.deepEqual(calls,['path','path'],`client fetch calls go through its own authenticated bridge ${p}`);
    assert.doesNotMatch(s,/verificationPath|UsageVerificationPanel|fetchUsageVerification/);
    const local=[...s.matchAll(/\bawait usageFetch\(([^,]+),/g)].map(match=>match[1]);
-   assert.deepEqual(local,["'api/hanamesh/usage/panel'","'api/hanamesh/usage/panel/remote'"],`normal calls stay on their own authenticated routes ${p}`);
-   assert.equal((s.match(/\busageFetch\(/g)??[]).length,3,`no extra local control fetch caller ${p}`);
+   assert.deepEqual(local,["'api/hanamesh/usage/panel'","'api/hanamesh/usage/panel/contributions'+query","'api/hanamesh/usage/panel/remote'"],`normal calls stay on their own authenticated routes ${p}`);
+   assert.match(s,/const query=cursor===null\?'':'\?'\+new URLSearchParams\(\{cursor\}\);/,`contribution pagination encodes only the cursor ${p}`);
+   assert.equal((s.match(/\busageFetch\(/g)??[]).length,4,`no extra local control fetch caller ${p}`);
    assert.match(s,/method:'GET'/);assert.doesNotMatch(s,/https?:|ctx\.get\(/);
  }else assert.doesNotMatch(s,/\bfetch\s*\(/,`outbound fetch ${p}`);
  assert.doesNotMatch(s,/\bconsole\.(?:log|error|warn)\s*\(/,`boundary ${p}`);

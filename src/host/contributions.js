@@ -14,9 +14,13 @@ const count=(/** @type {unknown} */ value)=>typeof value==='number'&&Number.isSa
  */
 export async function readContributions(core,cursor,fetchImpl,now,signal) {
   try {
-    if(!core||core.getConsent()!=='granted'||!core.getDeviceId())return null;
+    if(!core||core.getConsent()!=='granted'||signal?.aborted)return null;
+    const deviceId=core.getDeviceId();
     const origin=core.getServerOrigin();
-    if(!origin)return null;
+    if(!deviceId||!origin)return null;
+    const requestSignal=AbortSignal.any([AbortSignal.timeout(8000),...(signal?[signal]:[])]);
+    const authorized=()=>!requestSignal.aborted&&core.getConsent()==='granted'&&
+      core.getServerOrigin()===origin&&core.getDeviceId()===deviceId;
     const day=86_400_000;
     const end=Math.floor(now()/day)*day;
     const split=cursor?.indexOf('~')??-1;
@@ -26,10 +30,11 @@ export async function readContributions(core,cursor,fetchImpl,now,signal) {
     const url=new URL(path,origin);
     url.search=new URLSearchParams({from,to,limit:'100',...(split<0?{}:{after:cursor?.slice(split+1)??''})}).toString();
     const headers=await core.signRequest({method:'GET',path,body:null});
-    const response=await fetchImpl(url,{headers:{...headers,origin},redirect:'error',signal:AbortSignal.any([AbortSignal.timeout(8000),...(signal?[signal]:[])])});
-    if(!response.ok||core.getConsent()!=='granted'||core.getServerOrigin()!==origin)return null;
+    if(!authorized())return null;
+    const response=await fetchImpl(url,{headers:{...headers,origin},redirect:'error',signal:requestSignal});
+    if(!response.ok||!authorized())return null;
     const value=await response.json();
-    if(value?.availability!=='available'||value.window?.from!==from||value.window?.to!==to||typeof value.bound!=='boolean'
+    if(!authorized()||value?.availability!=='available'||value.window?.from!==from||value.window?.to!==to||typeof value.bound!=='boolean'
       ||!count(value.deviceCount)||!Array.isArray(value.byHana)||(value.nextAfter!==null&&typeof value.nextAfter!=='string'))return null;
     /** @type {import('./contracts.js').ContributionPage['rows']} */
     const rows=[];

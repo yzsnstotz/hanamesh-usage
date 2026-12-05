@@ -24,4 +24,6 @@ plugins per page, with the same window retained in a continuation. When
 authorized, the matching server version aggregates a linked account's
 devices. Unbound devices see their own contributions. Local records and
 the separate device-specific raw record read retain their existing scope.
-Unavailable data is represented by a null response.
+Unavailable data is represented by a null response. An in-flight read is also
+discarded if consent, the active server or the device no longer matches the
+request, or if the request is canceled.
