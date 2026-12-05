@@ -8,9 +8,9 @@ const count = value => Number.isSafeInteger(value) && value >= 0;
 const instant = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const safeCode = error => /^[A-Z][A-Z0-9_]{0,79}$/.test(error?.message) ? error.message : 'ACCOUNT_READ_FAILED';
 
-async function signedRead(r, path) {
+async function signedRead(r, path, timeoutMs = r.config.requestTimeoutMs) {
   const headers = await r.call({operation:'signRequest', method:'GET', path:path.split('?')[0], body:null});
-  return requestJSON(r.config.serverOrigin, path, {headers, cache:'no-store'}, r.config.requestTimeoutMs);
+  return requestJSON(r.config.serverOrigin, path, {headers, cache:'no-store'}, timeoutMs);
 }
 
 const pointKinds = new Set([
@@ -19,24 +19,37 @@ const pointKinds = new Set([
 ]);
 
 async function recentPoints(r, after) {
-  const query = new URLSearchParams({direction:'desc', limit:'50'});
-  if (after) query.set('after', after);
-  const value = await signedRead(r, '/v1/custody/me/ledger?' + query);
-  if (!Array.isArray(value?.items) || value.items.length > 50 || value.items.some(row => !isObject(row) ||
-      typeof row.id !== 'string' || typeof row.kind !== 'string' || !instant(row.createdAt))) {
-    throw new Error('POINTS_LEDGER_RESPONSE_INVALID');
-  }
+  const limit = 50;
+  const deadline = performance.now() + (r.config.requestTimeoutMs ?? 10000);
+  const seen = new Set(after ? [after] : []);
   const items = [];
-  for (const row of value.items) {
-    if (!pointKinds.has(row.kind) || row.direction !== 'credit' || typeof row.hanaId !== 'string' ||
-        row.asset !== 'pts:' + row.hanaId || typeof row.amount !== 'string' || !/^\d+(?:\.\d+)?$/.test(row.amount)) continue;
-    items.push({hanaId:row.hanaId, kind:row.kind, points:row.amount, createdAt:row.createdAt});
-    if (items.length === 6) {
-      const hasMore = row !== value.items.at(-1) || value.items.length === 50;
-      return {state:'available', items, nextAfter:hasMore ? row.id : null};
+  let cursor = after;
+  while (performance.now() < deadline) {
+    const query = new URLSearchParams({direction:'desc', limit:String(limit)});
+    if (cursor) query.set('after', cursor);
+    const value = await signedRead(r, '/v1/custody/me/ledger?' + query, Math.max(1, Math.floor(deadline - performance.now())));
+    if (!Array.isArray(value?.items) || value.items.length > limit || value.items.some(row => !isObject(row) ||
+        typeof row.id !== 'string' || typeof row.kind !== 'string' || !instant(row.createdAt))) {
+      throw new Error('POINTS_LEDGER_RESPONSE_INVALID');
     }
+    for (const row of value.items) {
+      const amount = row.amount;
+      const positive = typeof amount === 'string'
+        ? /^\d+(?:\.\d+)?$/.test(amount) && /[1-9]/.test(amount) : numeric(amount) && amount > 0;
+      if (!pointKinds.has(row.kind) || row.direction !== 'credit' || typeof row.hanaId !== 'string' ||
+          row.asset !== 'pts:' + row.hanaId || !positive) continue;
+      items.push({hanaId:row.hanaId, kind:row.kind, points:String(amount), createdAt:row.createdAt});
+      if (items.length === 6) {
+        const hasMore = row !== value.items.at(-1) || value.items.length === limit;
+        return {state:'available', items, nextAfter:hasMore ? row.id : null};
+      }
+    }
+    if (value.items.length < limit) return {state:'available', items, nextAfter:null};
+    cursor = value.items.at(-1).id;
+    if (!cursor || seen.has(cursor)) throw new Error('POINTS_LEDGER_RESPONSE_INVALID');
+    seen.add(cursor);
   }
-  return {state:'available', items, nextAfter:value.items.length === 50 ? value.items.at(-1).id : null};
+  throw new Error('POINTS_LEDGER_READ_TIMEOUT');
 }
 
 export async function points(r, {after} = {}) {
