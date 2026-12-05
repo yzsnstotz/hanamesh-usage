@@ -1,3 +1,4 @@
+import { sumComputeUsage, tokenCount, type ComputeUsage } from './compute.js';
 import type { Declaration, EventObservation, Observation, ResultState, SessionObservation } from './types.js';
 import { UsageError, missing, numberValue, object, sourceId, text } from './privacy.js';
 
@@ -40,10 +41,34 @@ function route(events: readonly EventObservation[], startSeq: number, endSeq: nu
   return { provider: text(context.provider, 'session.request/context'), model: text(context.model, 'session.request/context') };
 }
 
+function usagePayloads(events: readonly EventObservation[], startSeq: number, endSeq: number, turn: number): unknown[] {
+  return events.filter(event => event.seq >= startSeq && event.seq < endSeq && event.type === 'assistant/message'
+    && object(event.data).turn === turn).map(event => object(event.data).usage);
+}
+
+/** Uses the same route and ownership window as the persisted DSH summary. */
+export function computeForTerminal(session: SessionObservation, end: EventObservation, record: Declaration): ComputeUsage | null {
+  const {provider, model, execution} = record;
+  if (provider.state !== 'reported' || model.state !== 'reported') return null;
+  const start = session.events.filter(event => event.type === 'turn/start'
+    && event.seq >= session.inheritedEventCount && event.seq < end.seq && object(event.data).turn === execution.turn).at(-1);
+  if (!start) return null;
+  const calls = usagePayloads(session.events, start.seq, end.seq, execution.turn).map(payload => {
+    const value = object(payload);
+    return {
+      provider:provider.value, model:model.value, calls:1,
+      inputTokens:tokenCount(value.inputTokens), outputTokens:tokenCount(value.outputTokens),
+      cacheReadTokens:tokenCount(value.cacheReadTokens), cacheWriteTokens:tokenCount(value.cacheWriteTokens),
+      cacheWrite5mTokens:null, cacheWrite1hTokens:null, reasoningTokens:tokenCount(value.reasoningTokens),
+      totalTokens:tokenCount(value.totalTokens),
+    };
+  });
+  return sumComputeUsage(calls);
+}
+
 /** Each assistant/message is one completed provider call in the pinned DSH contract. */
 function tokenUsage(events: readonly EventObservation[], startSeq: number, endSeq: number, turn: number): Declaration['usage'] {
-  const payloads = events.filter(e => e.seq >= startSeq && e.seq <= endSeq && e.type === 'assistant/message'
-    && object(e.data).turn === turn && object(e.data).usage !== undefined).map(e => object(e.data).usage);
+  const payloads = usagePayloads(events, startSeq, endSeq, turn).filter(payload => payload !== undefined);
   if (payloads.length === 0) return { inputTokens: missing('usage_not_reported'), outputTokens: missing('usage_not_reported'), totalTokens: missing('usage_not_reported') };
   // Field names of DSH's TokenUsage on assistant/message; read as data, without a DSH type dependency.
   const fields = ['inputTokens','outputTokens','totalTokens'] as const;

@@ -37,7 +37,7 @@ export function projectUsagePanel(health, events, core, policy={eventRetentionDa
           signature={state:valid?'success':'failure',code:valid?null:'SIGNATURE_INVALID'};
         } catch {signature={state:'failure',code:'SIGNATURE_INVALID'};}
       }
-      return {eventId:event.eventId,deviceId:event.deviceId,hanaRef:event.hanaRef,action:event.action,occurredAt:event.occurredAt,source:event.source,sourcePlugin:event.sourcePlugin,evidenceRef:event.evidenceRef,signature,upload:{...event.upload}};
+      return {eventId:event.eventId,deviceId:event.deviceId,hanaRef:event.hanaRef,action:event.action,occurredAt:event.occurredAt,source:event.source,...(event.action==='compute'?{tokens:event.tokens??null}:{}),sourcePlugin:event.sourcePlugin,evidenceRef:event.evidenceRef,signature,upload:{...event.upload}};
     }),
   };
 }

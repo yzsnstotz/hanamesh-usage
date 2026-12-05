@@ -54,7 +54,7 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "contribution.failed":"无法读取这一页",
     "detail.title":"本机记录明细 · {count}",
     "switch.title":"记录使用情况",
-    "switch.body":"只记录插件的安装、打开、使用和卸载，不含对话和文件内容。",
+    "switch.body":"记录插件的安装、打开、使用、卸载和相关回合的 token 数，不含对话和文件内容。",
     "summary":"本机 {total} 条 · 已上报 {sent} · 等待 {pending} · 本机保留 {rejected}",
     "lastUpload":"最近上报 {time}",
     "reasons.footnote":"仅本机保留的记录无需处理。服务端会接收官方插件的有效记录，这些记录不计积分。",
@@ -68,6 +68,7 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "action.open":"打开",
     "action.use":"使用",
     "action.uninstall":"卸载",
+    "action.compute":"算力",
     "reason.USAGE_POINTS_HANA_REF_UNRESOLVED":"该插件不在 HanaMesh 目录里，服务端没有接收（不计积分）",
     "reason.USAGE_POINTS_HANA_ID_VERSION_UNSUPPORTED":"服务端无法识别该插件的目录编号，没有接收",
     "reason.LEGACY_NONCE_UNSUPPORTED":"旧版记录无法按当前上传格式重传；已保留本机，请再次使用插件产生新记录",
@@ -75,6 +76,8 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "reason.USAGE_CLOCK_SKEW":"超出服务端允许的上报时间范围，仅本地保留",
     "reason.USAGE_EVENT_CONFLICT":"服务端已记录过，本次未重复上报",
     "reason.USAGE_NONCE_REUSED":"与服务端已有记录冲突",
+    "reason.USAGE_COMPUTE_USE_UNAVAILABLE":"同一回合的插件使用记录未获接收",
+    "reason.USAGE_COMPUTE_OVER_EVENT_CAP":"这条记录的 token 数超过单条上报上限",
     "reason.USAGE_INPUT_INVALID":"记录格式没有通过服务端校验",
     "reason.UPLOAD_UNAVAILABLE":"服务端暂时连不上，稍后会自动再传",
     "reason.USAGE_SETTINGS_HTTP_404":"后端版本过旧，缺上报设置接口；升级后端后自动重试",
@@ -116,6 +119,8 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "table.time":"时间",
     "table.plugin":"插件",
     "table.action":"动作",
+    "table.tokens":"Token 数",
+    "table.tokensUnavailable":"Token 数不可用",
     "table.status":"状态",
     "page.label":"HanaMesh 使用记录",
     "nav.label":"使用记录",
@@ -139,7 +144,7 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "contribution.failed":"Could not load this page",
     "detail.title":"Local record details · {count}",
     "switch.title":"Record usage",
-    "switch.body":"Only plugin installs, opens, uses and uninstalls. Never conversations or file contents.",
+    "switch.body":"Records plugin installs, opens, uses, uninstalls and associated token counts. Conversation and file contents stay private.",
     "summary":"{total} on this computer · {sent} sent · {pending} waiting · {rejected} kept locally",
     "lastUpload":"Last sent {time}",
     "reasons.footnote":"No action is needed for records kept on this device. Eligible official plugin records are received without points.",
@@ -153,6 +158,7 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "action.open":"Open",
     "action.use":"Use",
     "action.uninstall":"Uninstall",
+    "action.compute":"Compute",
     "reason.USAGE_POINTS_HANA_REF_UNRESOLVED":"This plugin isn't in the HanaMesh catalog, so the server didn't accept it (no points)",
     "reason.USAGE_POINTS_HANA_ID_VERSION_UNSUPPORTED":"The server couldn't recognize this plugin's catalog ID and didn't accept it",
     "reason.LEGACY_NONCE_UNSUPPORTED":"This older record can't be re-sent in the current upload format. It's kept on this device; use the plugin again to create a new record",
@@ -160,6 +166,8 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "reason.USAGE_CLOCK_SKEW":"Outside the allowed upload time range; kept on this device",
     "reason.USAGE_EVENT_CONFLICT":"Already recorded by the server; no repeat upload",
     "reason.USAGE_NONCE_REUSED":"Conflicts with a record already on the server",
+    "reason.USAGE_COMPUTE_USE_UNAVAILABLE":"The plugin use in this turn was not accepted",
+    "reason.USAGE_COMPUTE_OVER_EVENT_CAP":"The token count exceeds the per-record limit",
     "reason.USAGE_INPUT_INVALID":"The record didn't pass the server's format check",
     "reason.UPLOAD_UNAVAILABLE":"Can't reach the server right now; it will retry automatically",
     "reason.USAGE_SETTINGS_HTTP_404":"The server is too old and lacks the upload settings endpoint; it will retry automatically after the server is upgraded",
@@ -201,6 +209,8 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "table.time":"Time",
     "table.plugin":"Plugin",
     "table.action":"Action",
+    "table.tokens":"Tokens",
+    "table.tokensUnavailable":"Token count unavailable",
     "table.status":"Status",
     "page.label":"HanaMesh usage",
     "nav.label":"Usage",
@@ -261,7 +271,7 @@ async function readJson(response:Response):Promise<unknown> {
 }
 
 /** One record as the person sees it: what, when, and whether the server has it (with the server's reason). */
-export interface UsageRecordRow {eventId:string;hanaRef:string;action:'install'|'open'|'use'|'uninstall';occurredAt:string;upload:'pending'|'sent'|'duplicate'|'rejected';code:string|null}
+export interface UsageRecordRow {eventId:string;hanaRef:string;action:'install'|'open'|'use'|'uninstall'|'compute';tokens?:number|null;occurredAt:string;upload:'pending'|'sent'|'duplicate'|'rejected';code:string|null}
 export interface UsageRecordsSnapshot {
   deviceId:string|null;consent:HealthSnapshot['consent'];core:HealthSnapshot['core'];total:number;
   outbox:{state:HealthSnapshot['outbox']['state'];pending:number;sent:number;duplicate:number;rejected:number;lastUploadAt:string|null;nextAttemptAt:string|null;lastError:string|null;backfillWindowDays:number|null};
@@ -287,17 +297,19 @@ async function fetchUsageRecords(signal:AbortSignal):Promise<UsageRecordsSnapsho
   const response=await usageFetch('api/hanamesh/usage/panel',{method:'GET',credentials:'same-origin',cache:'no-store',signal});
   if(!response.ok)throw new Error('USAGE_PANEL_UNAVAILABLE');
   const value=await readJson(response).catch(()=>{throw new Error('USAGE_PANEL_UNAVAILABLE');});
-  const actions=['install','open','use','uninstall'];
+  const actions=['install','open','use','uninstall','compute'];
   if(!object(value)||!object(value.subject)||!object(value.outbox)||!['granted','withheld','unknown'].includes(value.consent as string)||!withdrawalSnapshot(value.withdrawal)
     ||!Array.isArray(value.events)||!value.events.every(event=>object(event)&&typeof event.eventId==='string'&&typeof event.hanaRef==='string'
-      &&actions.includes(event.action as string)&&typeof event.occurredAt==='string'&&object(event.upload)
+      &&actions.includes(event.action as string)
+      &&(event.tokens==null||typeof event.tokens==='number'&&Number.isSafeInteger(event.tokens)&&event.tokens>=0)
+      &&typeof event.occurredAt==='string'&&object(event.upload)
       &&['pending','sent','duplicate','rejected'].includes(event.upload.state as string)&&deliveryCode(event.upload.code)))throw new Error('USAGE_PANEL_UNAVAILABLE');
   const o=value.outbox;
   return {deviceId:(value.subject.deviceId as string|null)??null,consent:value.consent as HealthSnapshot['consent'],core:value.core as HealthSnapshot['core'],total:Number(value.total)||0,
     outbox:{state:o.state as HealthSnapshot['outbox']['state'],pending:Number(o.pending)||0,sent:Number(o.sent)||0,duplicate:Number(o.duplicate)||0,rejected:Number(o.rejected)||0,
       lastUploadAt:typeof o.lastUploadAt==='string'?o.lastUploadAt:null,nextAttemptAt:typeof o.nextAttemptAt==='string'?o.nextAttemptAt:null,lastError:typeof o.lastError==='string'&&deliveryCode(o.lastError)?o.lastError:null,
       backfillWindowDays:object(o.settings)&&typeof o.settings.backfillWindowDays==='number'&&Number.isSafeInteger(o.settings.backfillWindowDays)&&o.settings.backfillWindowDays>=0?o.settings.backfillWindowDays:null},
-    rows:value.events.map(event=>({eventId:event.eventId as string,hanaRef:event.hanaRef as string,action:event.action as UsageRecordRow['action'],occurredAt:event.occurredAt as string,
+    rows:value.events.map(event=>({eventId:event.eventId as string,hanaRef:event.hanaRef as string,action:event.action as UsageRecordRow['action'],tokens:typeof event.tokens==='number'?event.tokens:null,occurredAt:event.occurredAt as string,
       upload:(event.upload as {state:UsageRecordRow['upload']}).state,code:(event.upload as {code:string|null}).code}))
       .sort((a,b)=>b.occurredAt.localeCompare(a.occurredAt))};
 }
@@ -419,10 +431,11 @@ export function UsageRecords({revision=0,requestConsent,onChanged}:{revision?:nu
         h('div',{role:'group','aria-label':t('status.label'),className:'hm-usage-chips'},...usageStatusFilters.map(value=>h('button',{key:value,type:'button','aria-pressed':status===value,onClick:()=>setStatus(value)},t(`status.${value}`)))),
         rows.length===0?h('div',{className:'hm-usage-empty'},h('b',null,snapshot.rows.length===0?t('empty.noneTitle'):t('empty.noMatchTitle')),snapshot.rows.length===0?h('p',null,t('empty.noneBody')):null)
         :h('div',{className:'hm-usage-table'},h('table',{'aria-label':t('table.label'),className:'hm-usage-local'},
-          h('thead',null,h('tr',null,h('th',null,t('table.time')),h('th',null,t('table.plugin')),h('th',null,t('table.action')),h('th',null,t('table.status')))),
+          h('thead',null,h('tr',null,h('th',null,t('table.time')),h('th',null,t('table.plugin')),h('th',null,t('table.action')),h('th',{scope:'col'},t('table.tokens')),h('th',null,t('table.status')))),
           h('tbody',null,...rows.map(row=>h('tr',{key:row.eventId,'data-hanamesh-usage-row':row.upload},
-            h('td',null,localTime(row.occurredAt)),h('td',null,row.hanaRef),h('td',null,actionLabel(row.action)),h('td',{className:`hm-usage-status-${row.upload}`},uploadText(row,notes[row.eventId],o.backfillWindowDays)))))))):null,
-
+            h('td',null,localTime(row.occurredAt)),h('td',null,row.hanaRef),h('td',null,actionLabel(row.action)),
+            h('td',row.action==='compute'&&row.tokens==null?{'aria-label':t('table.tokensUnavailable')}:null,
+              row.tokens==null?'—':row.tokens.toLocaleString(language())),h('td',{className:`hm-usage-status-${row.upload}`},uploadText(row,notes[row.eventId],o.backfillWindowDays)))))))):null,
   );
 }
 
@@ -438,7 +451,7 @@ const usagePageStyles=`
 .hm-usage-table{overflow:auto}.hm-usage-page table{border-collapse:collapse;width:100%;font-size:13px}.hm-usage-page th{text-align:left;color:var(--dsw-alias-label-tertiary,CanvasText);font-weight:500;background:var(--dsw-alias-bg-layer-1,Canvas)}.hm-usage-page th,.hm-usage-page td{padding:10px 12px;border-bottom:1px solid var(--dsw-alias-border-l1,#8993a5);overflow-wrap:anywhere}.hm-usage-status-sent,.hm-usage-status-duplicate{color:var(--dsw-alias-state-success-primary,#16a34a)}
 .hm-usage-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:12px;margin:12px 0 0}.hm-usage-metrics dd{margin:0;font-size:20px;font-weight:600}.hm-usage-page summary{cursor:pointer}.hm-usage-local :is(td,th):is(:nth-child(1),:nth-child(3)){white-space:nowrap}
 .hm-usage-empty{padding:28px 12px;text-align:center;display:grid;justify-items:center;gap:6px}
-@media(max-width:640px){.hm-usage-card{padding:14px}.hm-usage-page table{min-width:560px}.hm-usage-page th,.hm-usage-page td{padding:8px 6px}}`;
+@media(max-width:640px){.hm-usage-card{padding:14px}.hm-usage-page table{min-width:620px}.hm-usage-page th,.hm-usage-page td{padding:8px 6px}}`;
 
 /** The usage tab of Core's HanaMesh page (Core passes its owner props). */
 export function UsagePanel({requestConsent}:UsageTabOwner={}) {

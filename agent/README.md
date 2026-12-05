@@ -21,3 +21,7 @@ Windows uses built-in Windows PowerShell 5.1 (`powershell.exe`); no PowerShell 7
 | View points | `/hanamesh:hanamesh-points` | `$hanamesh-points` |
 
 Claude Code displays the unqualified names when the installed host supports short names and they are available. Codex also exposes the skills through its skill picker. The same local tools are available in supported desktop hosts. Installation links describe commands for the current host, and binding still uses the existing website confirmation.
+
+### 本机算力记录
+
+网站同意且绑定后，后台从已识别插件调用关联的 Claude Code 或 Codex 本机会话中解析 usage 数字字段，并读取必要的回合、工具和模型标识用于归属与去重。会话路径只保留本机。对话内容、文件、工具参数与结果不会被复制到使用记录或上传。纯聊天不产生算力记录。每个算力事件关联已确认接收的同回合插件使用，仍由现有 Core 能力签名；撤回时一并清理。

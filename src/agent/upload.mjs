@@ -4,6 +4,7 @@ import {agentEventForFact,agentInstallEventForFact,agentSigningJSON} from '../co
 import {atomicJSON,readJSON} from './store.mjs';
 import {requestJSON} from './runtime.mjs';
 import {refreshAgentCatalog} from './remote-catalog.mjs';
+import {collectAgentCompute} from './compute.mjs';
 
 export async function uploadOnce(r,{now=Date.now(),request=(origin,path,init)=>requestJSON(origin,path,init,r.config.requestTimeoutMs)}={}) {
   let state=await r.call({operation:'state'});
@@ -16,7 +17,7 @@ export async function uploadOnce(r,{now=Date.now(),request=(origin,path,init)=>r
   await atomicJSON(join(r.agentHome,'catalog.json'),catalog);
   await r.store.prune(catalog.settings,now);
   const pending=await r.store.pending(catalog,now),eligible=await r.store.eligible(catalog,now);
-  if(eligible.length===0)return {state:'idle',code:null,settings:catalog.settings};
+  if(eligible.length===0 && !(await r.store.computeRows()).some(turn=>turn.events.some(row=>!row.delivery)))return {state:'idle',code:null,settings:catalog.settings};
   await r.call({operation:'register'});
   const device=await r.call({operation:'state'});
   const consentId=device.consent.consentId;
@@ -57,6 +58,12 @@ export async function uploadOnce(r,{now=Date.now(),request=(origin,path,init)=>r
     let wire=existing?.wire;
     if(!wire){const {signature}=await r.call({operation:'sign',bytes:Buffer.from(agentSigningJSON(event),'utf8').toString('base64')});wire=await r.store.freezeInstall(row.factId,{...event,signature});}
     if(wire)await send(wire,delivery=>r.store.markInstall(wire.eventId,delivery),wire.eventId);
+  }
+  if (eligible.some(row=>row.transcript) || (await r.store.computeRows()).some(turn=>turn.events.some(row=>!row.delivery))) {
+    await active();
+    const usageSettings = await request(r.config.serverOrigin,'/v1/usage/settings',{method:'GET'});
+    await collectAgentCompute(r,{eligible,deviceId:device.deviceId,consentId,active,send,
+      maxTokens:usageSettings?.computeMaxTokensPerEvent,now,cutoff:now-catalog.settings.backfillWindowDays*86400000});
   }
   return {state:'idle',code:null,bound:true,websiteOrigin:r.config.websiteOrigin,settings:catalog.settings};
 }

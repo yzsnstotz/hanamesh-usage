@@ -8,6 +8,7 @@ import {firstConsentNotice} from './notice.mjs';
 import {localRecordingEnabled} from './onboarding.mjs';
 import {join} from 'node:path';
 import {atomicJSON} from './store.mjs';
+import {transcriptLocator} from './transcript.mjs';
 try{
  const r=await runtime();
  const event=process.argv[process.argv.indexOf('--event')+1];
@@ -15,13 +16,22 @@ try{
  const chunks=[];for await(const chunk of process.stdin)chunks.push(Buffer.from(chunk));
  const payload=JSON.parse(Buffer.concat(chunks).toString('utf8'));
  if(payload.hook_event_name!==event)throw Error('AGENT_HOOK_EVENT_MISMATCH');
+ const stop=event==='Stop'&&r.host.channel==='claude';
  const tool=payload.tool_name,command=payload.tool_input?.cmd??payload.tool_input?.command;
- if(event!=='SessionStart'&&!(typeof tool==='string'&&tool.startsWith('mcp__'))&&tool!=='Skill'&&!(r.host.channel==='codex'&&['Bash','exec_command','functions.exec_command'].includes(tool)&&typeof command==='string'&&/SKILL\.md['"]?\s*$/.test(command)))process.exit(0);
+ if(event!=='SessionStart'&&!stop&&!(typeof tool==='string'&&tool.startsWith('mcp__'))&&tool!=='Skill'&&!(r.host.channel==='codex'&&['Bash','exec_command','functions.exec_command'].includes(tool)&&typeof command==='string'&&/SKILL\.md['"]?\s*$/.test(command)))process.exit(0);
  const state=await r.call({operation:'state'});
  if(!await localRecordingEnabled(r,state))process.exitCode=0;
  else{
   if(event==='SessionStart')await firstConsentNotice(r,undefined,{payload});
-  else{
+  else if(stop){
+   const locator=transcriptLocator(payload,'claude');
+   if(locator){
+    const release=await agentLock(r.agentHome,'collection',r.config.requestTimeoutMs);
+    if(!release)throw Error('AGENT_COLLECTION_BUSY');
+    try{if(await localRecordingEnabled(r))await r.store.observeClaudeStop(locator.sessionKey,new Date().toISOString());}
+    finally{await release();}
+   }
+  }else{
    const {channel,home}=r.host;if(!home)throw Error('AGENT_HOST_HOME_REQUIRED');
    const diagnostics=[];
    const installed=await installedPlugins(channel,home,{diagnostics,remote:{env:r.env,timeoutMs:r.config.requestTimeoutMs}});
@@ -30,7 +40,7 @@ try{
    if(row){await mkdir(r.agentHome,{recursive:true,mode:0o700});const release=await agentLock(r.agentHome,'collection',r.config.requestTimeoutMs);if(!release)throw Error('AGENT_COLLECTION_BUSY');
     try{if(await localRecordingEnabled(r)){
      if(channel==='codex')await atomicJSON(join(r.agentHome,'remote-inventory-diagnostics.json'),{diagnostics});
-     if(identity)await r.store.observe(identity,row,true,{outcome:hookOutcome(payload,channel)});
+     if(identity)await r.store.observe(identity,row,true,{outcome:hookOutcome(payload,channel),transcript:transcriptLocator(payload,channel)});
     }}finally{await release();}}
   }
  }

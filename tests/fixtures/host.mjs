@@ -10,10 +10,27 @@ export async function fixtureHost({live=true,participated=true,persisted=true,bo
   const originalEventSet=eg.set.bind(eg);eg.set=async next=>{log.push('event.set');await originalEventSet(next);};
   const s={id:input.sessionId,header:{id:input.sessionId},inheritedEventCount, snapshotEvents:()=>structuredClone(input.events),isOwnSeq:seq=>seq>=inheritedEventCount};
   let closes=0,handleCloses=0;
+  const internalGet=[],disposed=new Set();
   const ctx={
     loader:{entries:()=>loaderEntries.values()},
     get(name){return name==='pluginPackages'&&packageOf?{packageOf}:name==='pluginInventory'?pluginInventory:name==='pluginManager'?pluginManager:undefined;},
-    on(name,fn){handlers.set(name,fn);return ()=>handlers.delete(name);},
+    on(name,fn){
+      if(name==='internal/get'){
+        const chain=internalGet;
+        chain.push(fn);
+        handlers.set(name,(caller,key,error,next)=>{
+          const run=index=>index<chain.length?chain[index](caller,key,error,()=>run(index+1)):next();
+          return run(0);
+        });
+        return ()=>{chain.splice(chain.indexOf(fn),1);if(!chain.length)handlers.delete(name);};
+      }
+      if(name==='session/disposed'){
+        disposed.add(fn);
+        handlers.set(name,value=>{for(const listener of disposed)listener(value);});
+        return ()=>{disposed.delete(fn);if(!disposed.size)handlers.delete(name);};
+      }
+      handlers.set(name,fn);return ()=>handlers.delete(name);
+    },
     provide(name,value){ctx[name]=value;},
     inject(names,fn){log.push('optional-connection');return {dispose:async()=>{}};},
     sessions:{get:id=>live&&id===s.id?s:undefined,list:()=>live?[s]:[],flush:async()=>{log.push('source.flush');return participated;}},

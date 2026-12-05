@@ -1,7 +1,9 @@
 // @ts-check
+import { computeTokensForCap, maxComputeTokensPerEvent } from '../core/compute-event.js';
 import { UsageError, wireEvent } from '../core/index.js';
 
 const EVENT_PATH='/v1/usage/events';
+const COMPUTE_PATH='/v2/usage/events';
 const maxBodyBytes=64*1024;
 
 /**
@@ -79,7 +81,9 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
       const response=await fetchImpl(new URL('/v1/usage/settings',origin),{method:'GET',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(10000)});
       if(!response.ok)throw new UsageError(`USAGE_SETTINGS_HTTP_${response.status}`);
       const value=/** @type {import('./contracts.js').SharedUsageSettings} */(await response.json());
-      if(!value||Object.keys(value).sort().join('|')!=='backfillWindowDays|catalogRefreshMs|countUnconfirmedCalls|uploadIntervalMs|version'||!Number.isSafeInteger(value.version)||value.version<1||!['uploadIntervalMs','catalogRefreshMs'].every(key=>{const n=value[/** @type {'uploadIntervalMs'|'catalogRefreshMs'} */(key)];return Number.isSafeInteger(n)&&n>0&&n<=2147483647;})||!Number.isSafeInteger(value.backfillWindowDays)||value.backfillWindowDays<0||typeof value.countUnconfirmedCalls!=='boolean')throw new UsageError('USAGE_SETTINGS_INVALID');
+      if(!value||Object.keys(value).filter(key=>key!=='computeMaxTokensPerEvent').sort().join('|')!=='backfillWindowDays|catalogRefreshMs|countUnconfirmedCalls|uploadIntervalMs|version'
+        || (Object.hasOwn(value,'computeMaxTokensPerEvent')&&(!Number.isSafeInteger(value.computeMaxTokensPerEvent)
+          || Number(value.computeMaxTokensPerEvent)<1||Number(value.computeMaxTokensPerEvent)>maxComputeTokensPerEvent))||!Number.isSafeInteger(value.version)||value.version<1||!['uploadIntervalMs','catalogRefreshMs'].every(key=>{const n=value[/** @type {'uploadIntervalMs'|'catalogRefreshMs'} */(key)];return Number.isSafeInteger(n)&&n>0&&n<=2147483647;})||!Number.isSafeInteger(value.backfillWindowDays)||value.backfillWindowDays<0||typeof value.countUnconfirmedCalls!=='boolean')throw new UsageError('USAGE_SETTINGS_INVALID');
       sharedSettings=value;settingsOrigin=origin;settingsAt=now();
     }catch(error){sharedSettings=null;settingsOrigin=null;throw error instanceof UsageError?error:new UsageError('USAGE_SETTINGS_UNAVAILABLE');}
   }
@@ -96,7 +100,11 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
     const core=link.get();if(core===null){state='stopped';return /** @type {const} */('stopped');}
     if(core.getConsent()!=='granted'){state='stopped';return /** @type {const} */('withheld');}
     const origin=core.getServerOrigin();if(origin===null){state='offline';return /** @type {const} */('offline');}
-    let batch=store.query({state:'pending',limit:uploadBatchSize}).events.filter(event=>event.signature!==null);
+    /** @param {import('../core/index.js').UsageEvent[]} events */
+    const legacyBatch=events=>events.filter(event=>event.upload.state==='pending'&&event.action!=='compute')
+      .slice(0,uploadBatchSize).filter(event=>event.signature!==null);
+    let snapshot=store.getSnapshot().events;
+    let batch=legacyBatch(snapshot);
     // Reject an invalid local payload before any request, as in the original wire guard.
     try{batch.forEach(wireEvent);}catch{stop();lastError='UPLOAD_EVENT_INVALID';return /** @type {const} */('stopped');}
     // Core registers the device only after consent; until it reports `registered` the server cannot verify this device,
@@ -108,18 +116,44 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
     if(settings!==null&&typeof core.getDeviceId==='function'){
       try{await store.expirePending(core.getDeviceId(),settings.backfillWindowDays,now());}
       catch{return persistenceFailure([]);}
-      batch=store.query({state:'pending',limit:uploadBatchSize}).events.filter(event=>event.signature!==null);
+      snapshot=store.getSnapshot().events;
+      batch=legacyBatch(snapshot);
     }
-    if(batch.length===0){state='idle';lastError=null;nextAttemptAt=null;return /** @type {const} */('idle');}
+    let path = EVENT_PATH;
+    if (!batch.length) {
+      const cap = settings?.computeMaxTokensPerEvent;
+      if (cap === undefined) {
+        state='idle';lastError=null;nextAttemptAt=null;return /** @type {const} */('idle');
+      }
+      const paired = new Map(snapshot.map(event=>[event.eventId,event]));
+      const refused = [];
+      const computePending=snapshot.filter(event=>event.action==='compute'&&event.signature!==null&&event.upload.state==='pending');
+      for (const event of computePending.slice(0,uploadBatchSize)) {
+        if (!event.compute) continue;
+        const use = paired.get(event.compute.useEventId);
+        if (!use || use.action!=='use' || use.deviceId!==event.deviceId || use.hanaRef!==event.hanaRef
+          || use.upload.state==='rejected') { refused.push({eventId:event.eventId,code:'USAGE_COMPUTE_USE_UNAVAILABLE'}); continue; }
+        if (use.upload.state==='pending') continue;
+        if (computeTokensForCap(event.compute)>cap) { refused.push({eventId:event.eventId,code:'USAGE_COMPUTE_OVER_EVENT_CAP'}); continue; }
+        batch.push(event);
+      }
+      if (refused.length) {
+        try { await store.rejectBeforeUpload(refused,iso()); }
+        catch { return persistenceFailure([]); }
+      }
+      if (!batch.length) {
+        state='idle';lastError=null;nextAttemptAt=null;return /** @type {const} */('idle');
+      }
+      path = COMPUTE_PATH;
+    }
     if((registration==='unregistered'||registration==='failed')){lastError='DEVICE_NOT_REGISTERED';backoff();return /** @type {const} */('backoff');}
     let wire;
-    // Admit the entire candidate batch before signing a request or sending any
-    // row. A local-only stub must remain pending with a visible local error.
+    // Validate the complete batch again after applying the current upload settings.
     try{wire=batch.map(wireEvent);}catch{stop();lastError='UPLOAD_EVENT_INVALID';return /** @type {const} */('stopped');}
     let json='';
     // O1 `POST /v1/usage/events` body is a bare 1–200 item array (hanamesh-server-usage docs/API.md), not an {events:[…]} envelope.
     while(batch.length>0){json=JSON.stringify(wire);if(Buffer.byteLength(json)<=maxBodyBytes)break;batch=batch.slice(0,Math.max(1,Math.floor(batch.length/2)));wire=wire.slice(0,batch.length);if(batch.length===1&&Buffer.byteLength(JSON.stringify(wire))>maxBodyBytes)throw new UsageError('UPLOAD_BATCH_TOO_LARGE');}
-    const ids=batch.map(event=>event.eventId),body=new TextEncoder().encode(json),url=new URL(EVENT_PATH,origin);state='uploading';
+    const ids=batch.map(event=>event.eventId),body=new TextEncoder().encode(json),url=new URL(path,origin);state='uploading';
     try{await store.markUploadIntent(ids);}catch{return persistenceFailure([]);}
     // An await may cross consent withdrawal or identity changes. The original
     // wire payload remains unchanged and is checked again before HTTP signing.
@@ -133,7 +167,11 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
     }
     let response;
     try{
-      const signed=await readyCore.signRequest({method:'POST',path:EVENT_PATH,body});
+      const signed=await readyCore.signRequest({method:'POST',path,body});
+      if (path === COMPUTE_PATH && (link.get()!==readyCore || readyCore.getConsent()!=='granted')) {
+        try{await store.markUploadIntent(ids,false);}catch{return persistenceFailure(ids);}
+        stop();return /** @type {const} */('withheld');
+      }
       response=await fetchImpl(url,{method:'POST',headers:{...signed,'content-type':'application/json',origin},body:json});
     }catch{return await fail('UPLOAD_UNAVAILABLE',ids);}
     if(response.status===401||response.status===403)return await fail('UPLOAD_UNAUTHORIZED',ids);

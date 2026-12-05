@@ -1,5 +1,8 @@
 // @ts-check
-import { UsageError, UsageStore, EventStore, commitAfterSource, projectTerminal, DEFAULT_EVENT_RETENTION_DAYS, DEFAULT_QUERY_LIMIT, MAX_QUERY_LIMIT } from '../core/index.js';
+import { UsageError, UsageStore, EventStore, commitAfterSource, computeForTerminal, createUsageEvent, eventIdForSeat, eventNonceForSeat, projectTerminal, DEFAULT_EVENT_RETENTION_DAYS, DEFAULT_QUERY_LIMIT, MAX_QUERY_LIMIT } from '../core/index.js';
+import { computeKey, splitComputeUsage } from '../core/compute.js';
+import { computeEventForTurn } from '../core/compute-event.js';
+import { mountToolFacts } from './tool-facts.js';
 import { signUsageEvent } from './core-link.js';
 import { mountTransport } from './transport.js';
 import { createRecordSeat } from './record.js';
@@ -39,10 +42,13 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
     const core=coreLink.get();if(core===null)return {core:null,deviceId:null,consent:/** @type {const} */('unknown')};
     try{return {core,deviceId:core.getDeviceId(),consent:core.getConsent()};}catch{return {core:null,deviceId:null,consent:/** @type {const} */('unknown')};}
   };
+  let consentEpoch = 1;
+  const tools = mountToolFacts(ctx,() => coreState().consent === 'granted' ? consentEpoch : 0, config.maxPending);
+  /** @typedef {NonNullable<ReturnType<typeof tools.observe>>} Attribution */
   /** Bounded code-only diagnostics: never print raw errors, sessions or payloads. @param {unknown} error */
   const note = (error) => {
     collectionFailed=true;
-    const allowed = ['CAPACITY_REACHED','SOURCE_IDENTITY_CONFLICT','NO_DURABILITY_LISTENER','SOURCE_NOT_DURABLE','QUEUE_FULL','BINDING_ID_MISMATCH','INVALID_SOURCE_ID','INVALID_DECLARATION','EVENTS_CAPACITY_REACHED','EVENT_IDENTITY_CONFLICT','DERIVE_FAILED','INVENTORY_ENTRY_UNREADABLE','INVENTORY_FAILED','INVENTORY_PACKAGE_UNRESOLVED','INVENTORY_PACKAGE_INVALID','INVENTORY_PACKAGE_READ_FAILED','COMMAND_SOURCE_INVALID','COMMAND_SOURCE_UNAVAILABLE','COMMAND_SOURCE_UNREADABLE','COMMAND_SOURCE_OWNER_NOT_FOUND','COMMAND_SOURCE_OWNER_INVALID','PAGE_SOURCE_UNREADABLE'];
+    const allowed = ['CAPACITY_REACHED','SOURCE_IDENTITY_CONFLICT','NO_DURABILITY_LISTENER','SOURCE_NOT_DURABLE','QUEUE_FULL','BINDING_ID_MISMATCH','INVALID_SOURCE_ID','INVALID_DECLARATION','EVENTS_CAPACITY_REACHED','EVENT_IDENTITY_CONFLICT','DERIVE_FAILED','INVENTORY_ENTRY_UNREADABLE','INVENTORY_FAILED','INVENTORY_PACKAGE_UNRESOLVED','INVENTORY_PACKAGE_INVALID','INVENTORY_PACKAGE_READ_FAILED','COMMAND_SOURCE_INVALID','COMMAND_SOURCE_UNAVAILABLE','COMMAND_SOURCE_UNREADABLE','COMMAND_SOURCE_OWNER_NOT_FOUND','COMMAND_SOURCE_OWNER_INVALID','PAGE_SOURCE_UNREADABLE','INVALID_COMPUTE_USAGE'];
     const code = error instanceof UsageError && allowed.includes(error.code) ? error.code : 'OBSERVATION_FAILED';
     failures[code] = (failures[code] ?? 0) + 1;
   };
@@ -58,10 +64,49 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
       if (!actual || actual.type !== 'turn/end' || actual.seq !== expected.seq || actual.time !== expected.time || actual.data.turn !== expected.data.turn || actual.data.reason.kind !== expected.data.reason.kind) throw new UsageError('SOURCE_NOT_DURABLE');
     } finally { await handle.close(); }
   }
-  // Chat turns stay local summaries (query/export) and never become usage events: DSH exposes no public fact saying which
-  // plugin a turn belongs to, so turns are not counted (owner decision D, 2026-10-15).
-  /** @param {import('@deepseek-ai/dsh-session').Session} session @param {number} [through] */
-  async function observeLive(session,through=Infinity) {
+  /**
+   * @param {import('../core/index.js').SessionObservation} session
+   * @param {import('../core/index.js').EventObservation} end
+   * @param {import('../core/index.js').Declaration} record
+   * @param {Attribution} attribution
+   */
+  async function recordCompute(session, end, record, attribution) {
+    const original = coreState();
+    if (attribution.epoch !== consentEpoch || !original.core || !original.deviceId || original.consent !== 'granted'
+      || record.time.endedAt.state !== 'reported') return;
+    const compute = computeForTerminal(session,end,record);
+    if (!compute) return;
+    const plugins = new Set();
+    for (const source of attribution.owners) {
+      const hanaRef = commandPackage(ctx,source,code=>note(new UsageError(code)));
+      if (hanaRef === null) continue;
+      const owner = await ownedByProfileBundle(/** @type {any} */(ctx.get('pluginManager')),source);
+      if (owner === hanaRef) plugins.add(hanaRef);
+    }
+    const current = coreState();
+    if (closing || attribution.epoch !== consentEpoch || original.core !== current.core
+      || original.deviceId !== current.deviceId || current.consent !== 'granted') return;
+    const occurredAt = new Date(record.time.endedAt.value).toISOString();
+    const turnKey = computeKey('dsh',session.sessionId,record.execution.turn);
+    const {deviceId,core} = original;
+    const events = [];
+    for (const share of splitComputeUsage(compute,[...plugins])) {
+      const {hanaRef} = share;
+      const eventId = eventIdForSeat(deviceId,hanaRef,'compute-use:dsh:' + turnKey);
+      const use = {deviceId,hanaRef,action:/** @type {const} */('use'),occurredAt,eventId,
+        nonce:eventNonceForSeat(eventId),signature:null,source:/** @type {const} */('session-log'),sourcePlugin:hanaRef,evidenceRef:null};
+      let event;
+      try { event = computeEventForTurn({...use,channel:'dsh'},turnKey,occurredAt,share.compute); }
+      catch (error) { if (error instanceof UsageError && error.code === 'INVALID_COMPUTE_USAGE') { note(error); continue; } throw error; }
+      events.push(signUsageEvent(core,createUsageEvent(use)));
+      events.push(signUsageEvent(core,createUsageEvent({
+        ...use,action:'compute',eventId:event.eventId,nonce:event.nonce,compute:event.compute,tokens:share.compute.totalTokens??null,
+      })));
+    }
+    if (events.length) await eventStore.putBatch(events);
+  }
+  /** @param {import('@deepseek-ai/dsh-session').Session} session @param {number} [through] @param {Attribution} [attribution] */
+  async function observeLive(session,through=Infinity,attribution) {
     const events = session.snapshotEvents().filter(event=>event.seq<=through);
     /** @type {import('../core/index.js').SessionObservation} */
     const input = {
@@ -81,6 +126,7 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
         await flush;
         await verifyTerminal(session.id, end);
       }, async () => await store.put(record));
+      if (attribution?.seq === end.seq) await recordCompute(input,end,record,attribution);
     }
   }
   /** @param {import('@deepseek-ai/dsh-session').SessionId} id */
@@ -105,8 +151,8 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
       }
     } finally { await handle.close(); }
   }
-  /** @param {import('@deepseek-ai/dsh-session').Session} session */
-  function schedule(session) {
+  /** @param {import('@deepseek-ai/dsh-session').Session} session @param {Attribution} [attribution] */
+  function schedule(session,attribution) {
     if (closing) return;
     const existing = pending.get(session.id);
     if (!existing&&pending.size >= config.maxPending) { note(new UsageError('QUEUE_FULL')); recoveryComplete = false; return; }
@@ -118,7 +164,7 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
     pending.set(session.id, item);
     accepted++;
     jobs = jobs.then(async () => {
-      if(!closing)await observeLive(session,through);
+      if(!closing)await observeLive(session,through,attribution);
     }).catch(error => { note(error); recoveryComplete = false; }).finally(() => { item.jobs--;if(item.jobs===0)pending.delete(session.id); });
   }
   // Callbacks are synchronous notifications; all async failures are observed by jobs.
@@ -149,7 +195,11 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
       if(owner!==hanaRef){filtered.commands++;return;}
       const result=await recordSeat({hanaRef,action:'use',occurredAt,idempotencyKey,sourcePlugin:hanaRef});if(result.disposition==='rejected')note(new UsageError(result.code??'RECORD_FAILED'));}).catch(note);
   });
-  const stopEvent = ctx.on('session/event', (session, event) => { commandFacts.observe(session,event); if (event.type === 'turn/end') schedule(session); });
+  const stopEvent = ctx.on('session/event', (session, event) => {
+    commandFacts.observe(session,event);
+    const attribution = tools.observe(session,event);
+    if (event.type === 'turn/end') schedule(session, attribution);
+  });
   const pages=createPageFacts(ctx,()=>!closing&&coreState().consent==='granted',(input,allowed)=>{
     accepted++;
     const run=jobs.then(async()=>{const result=allowed()?await recordSeat(/** @type {import('./contracts.js').RecordInput} */(input)):{disposition:/** @type {const} */('rejected')};if(result.disposition==='rejected')collectionFailed=true;return result;});jobs=run.then(()=>{}).catch(note);return run;
@@ -163,9 +213,9 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
   /** @type {(()=>void)|null} */let stopConsent=null;
   /** @param {'absent'|'incompatible'|'present'} status @param {import('./core-link.js').CoreService|null} core */
   const attachCore=(status,core)=>{
-    pages.revoke();stopConsent?.();stopConsent=null;
+    consentEpoch++;tools.reset();pages.revoke();stopConsent?.();stopConsent=null;
     if(status!=='present'||core===null){reporter.stop();return;}
-    stopConsent=core.onConsentChange((state,changedAt)=>{pages.revoke();if(state==='withheld')reporter.stop();accepted++;let deviceId=null;try{deviceId=core.getDeviceId();}catch{}jobs=jobs.then(async()=>{if(state==='withheld')await reporter.withdraw(changedAt,deviceId);else {await eventStore.signPending(event=>signUsageEvent(core,event));try{await inventory.scan();}catch{note(new UsageError('INVENTORY_FAILED'));}await reporter.grant();}}).catch(error=>note(error));});
+    stopConsent=core.onConsentChange((state,changedAt)=>{consentEpoch++;tools.reset();pages.revoke();if(state==='withheld')reporter.stop();accepted++;let deviceId=null;try{deviceId=core.getDeviceId();}catch{}jobs=jobs.then(async()=>{if(state==='withheld')await reporter.withdraw(changedAt,deviceId);else {await eventStore.signPending(event=>signUsageEvent(core,event));try{await inventory.scan();}catch{note(new UsageError('INVENTORY_FAILED'));}await reporter.grant();}}).catch(error=>note(error));});
     // A scan that ran before Core attached recorded the inventory without events; with consent already granted, rescan
     // so current profile installs become reportable (same as on a later grant).
     jobs=jobs.then(async()=>{await eventStore.signPending(event=>signUsageEvent(core,event));if(core.getConsent()==='granted'){try{await inventory.scan();}catch{note(new UsageError('INVENTORY_FAILED'));}}reporter.start();}).catch(error=>note(error));
@@ -238,7 +288,7 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
     async close() {
       if (closing) return;
       closing = true;
-      stopEvent(); stopCreated();commandFacts.close();pages.close();await stopPages.dispose();stopCore();stopConsent?.();reporter.stop();coreLink.close();
+      stopEvent(); stopCreated();tools.close();commandFacts.close();pages.close();await stopPages.dispose();stopCore();stopConsent?.();reporter.stop();coreLink.close();
       try { await jobs; await inventory.close(); await reporter.drain(); await store.close(); await eventStore.drain(); }
       finally { await Promise.all([domain.close(),eventDomain.close()]); }
     },
