@@ -199,7 +199,7 @@ try {
             if($q -and $null -ne $q.id){
               $result=$null
               switch($q.method){
-                'initialize'{$initialized=$true;$result=@{protocolVersion=if($q.params.protocolVersion){$q.params.protocolVersion}else{'2024-11-05'};capabilities=@{tools=@{}};serverInfo=@{name='hanamesh-usage';version=$manifestVersion}}}
+                'initialize'{$initialized=$true;$result=@{protocolVersion=if($q.params.protocolVersion){$q.params.protocolVersion}else{'2024-11-05'};capabilities=@{tools=@{listChanged=$true}};serverInfo=@{name='hanamesh-usage';version=$manifestVersion}}}
                 'ping'{$result=@{}}
                 'tools/list'{$result=@{tools=@(@{name='hanamesh_status';description='Read runtime preparation status';inputSchema=@{type='object';properties=@{};additionalProperties=$false};annotations=@{readOnlyHint=$true;destructiveHint=$false;openWorldHint=$false}})}}
                 'tools/call'{if($q.params.name -eq 'hanamesh_status' -and ($null -eq $q.params.arguments -or $q.params.arguments.Count -eq 0)){$status=Public-State;$result=@{isError=$true;content=@(@{type='text';text=($status|ConvertTo-Json -Depth 10 -Compress)})}}}

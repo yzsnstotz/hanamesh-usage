@@ -6,6 +6,7 @@ import {runtime} from './runtime.mjs';
 import {drainPreparation} from './preparation.mjs';
 import {atomicJSON,readJSON} from './store.mjs';
 import {status} from './status.mjs';
+import {callTool,toolDescriptions} from './tools.mjs';
 import {uploadOnce} from './upload.mjs';
 import {senderLock} from './sender-lock.mjs';
 import {localRecordingEnabled,refreshOnboarding} from './onboarding.mjs';
@@ -46,17 +47,24 @@ if(command==='mcp'||command==='mcp-ready') {
     if(!stopped){const catalog=await readJSON(join(r.agentHome,'catalog.json'),null);timer=setTimeout(()=>{active=tick();},catalog?.settings?.uploadIntervalMs ?? r.config.bootstrapIntervalMs);timer.unref();}
   };
   const send=value=>process.stdout.write(`${JSON.stringify(value)}\n`);
-  if(command==='mcp-ready')active=tick(); // Bootstrap already completed the client's initialize handshake.
+  if(command==='mcp-ready'){
+    send({jsonrpc:'2.0',method:'notifications/tools/list_changed'});
+    active=tick();
+  }
   const lines=createInterface({input:process.stdin});
   for await(const line of lines) {
     let request;try{request=JSON.parse(line);}catch{continue;}
     if(request.id===undefined)continue;
     try {
       let result;
-      if(request.method==='initialize') {result={protocolVersion:request.params?.protocolVersion ?? '2024-11-05',capabilities:{tools:{}},serverInfo:{name:'hanamesh-usage',version:'__HANAMESH_AGENT_VERSION__'}};if(!active)active=tick();}
+      if(request.method==='initialize') {result={protocolVersion:request.params?.protocolVersion ?? '2024-11-05',capabilities:{tools:{listChanged:true}},serverInfo:{name:'hanamesh-usage',version:'__HANAMESH_AGENT_VERSION__'}};if(!active)active=tick();}
       else if(request.method==='ping')result={};
-      else if(request.method==='tools/list')result={tools:[{name:'hanamesh_status',description:'只读检查 HanaMesh 同意、配置、计量前置条件、记录和发送原因；不修改宿主信任。',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}}]};
-      else if(request.method==='tools/call' && request.params?.name==='hanamesh_status' && Object.keys(request.params?.arguments ?? {}).length===0)result={content:[{type:'text',text:JSON.stringify(await status(r))}]};
+      else if(request.method==='tools/list')result={tools:toolDescriptions};
+      else if(request.method==='tools/call'){
+        const value=await callTool(r,request.params?.name,request.params?.arguments);
+        if(value===null)throw new Error('AGENT_TOOL_UNKNOWN');
+        result={content:[{type:'text',text:JSON.stringify(value)}]};
+      }
       else{send({jsonrpc:'2.0',id:request.id,error:{code:-32601,message:'Method not found'}});continue;}
       send({jsonrpc:'2.0',id:request.id,result});
     }catch(error){send({jsonrpc:'2.0',id:request.id,result:{isError:true,content:[{type:'text',text:safeCode(error)}]}});}
