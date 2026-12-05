@@ -1,4 +1,4 @@
-# Agent 0.2.10 compatibility
+# Agent 0.3.0 compatibility
 
 基线：现行 Agent028 + Usage rc.18；保留自动后台准备、本机最小记录、网站同意并绑定后才上传。Claude Code ≥2.1.301、Codex ≥0.162.1，与 AH1 一致，无新版本上限。这是 HanaMesh 支持下限，不是假称上游首次支持版本。
 
