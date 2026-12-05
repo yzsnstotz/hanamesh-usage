@@ -22,4 +22,4 @@ Windows uses built-in Windows PowerShell 5.1 (`powershell.exe`); no PowerShell 7
 
 Claude Code displays the unqualified names when the installed host supports short names and they are available. Codex also exposes the skills through its skill picker. The same local tools are available in supported desktop hosts. Installation links describe commands for the current host, and binding still uses the existing website confirmation.
 
-Local unlink stops collection and clears the device credential after the existing Usage withdrawal is confirmed. The tool then returns a link to the website’s Account and Devices page. An unconfirmed withdrawal leaves collection off and retains the credential for the existing withdrawal flow.
+Local unlink stops collection and clears the device credential after the existing Usage withdrawal is confirmed. The tool then returns a link to the website’s Account and Devices page, where the device and usage withdrawal status remain visible. An unconfirmed withdrawal leaves collection off and retains the credential for the existing withdrawal flow.

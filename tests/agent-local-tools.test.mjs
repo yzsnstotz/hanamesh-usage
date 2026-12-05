@@ -119,11 +119,11 @@ test('unlink requires confirmation, preserves the credential until a committed w
   let canForgetDevice = false;
   let committed = false;
   let currentDevice = deviceId;
-  const r = {agentHome, config:{websiteOrigin:website,requestTimeoutMs:2000},
-    store:{withdraw:async () => {calls.push('clearLocal');}},
+  const r = {agentHome, host:{channel:'claude'}, config:{websiteOrigin:website,requestTimeoutMs:2000},
+    store:{rows:async()=>[], withdraw:async () => {calls.push('clearLocal');}},
     call:async input => {
       calls.push(input.operation);
-      if (input.operation === 'state') return {deviceId:currentDevice,canForgetDevice};
+      if (input.operation === 'state') return {deviceId:currentDevice,canForgetDevice,consent:{state:'withheld',authorization:null,consentId}};
       if (input.operation === 'consent') return {consent:{consentId}};
       if (input.operation === 'withdraw') {
         assert.equal(input.deviceId,deviceId);
@@ -152,6 +152,10 @@ test('unlink requires confirmation, preserves the credential until a committed w
   const closed=await finishWithdrawal(r);
   assert.deepEqual(closed.localUnlink,{state:'removed',deviceId,websiteUrl:website+'/me/devices'});
   assert.equal(currentDevice,null);
+  const status=await callTool(r,'hanamesh_status');
+  assert.equal(status.localCollection.enabled,false);
+  assert.equal(status.withdrawal.localUnlink.websiteUrl,website+'/me/devices');
+  assert.match(status.nextStep,/查看设备和用量撤回状态/);
   assert.deepEqual(await callTool(r,'hanamesh_unbind',{deviceId,confirm:true}),closed.localUnlink);
   assert.equal(calls.filter(name=>name==='forgetDevice').length,1);
 });
