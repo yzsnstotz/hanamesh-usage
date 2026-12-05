@@ -11,3 +11,13 @@ Runtime包来自Node官方固定SHA，这是运行时完整性校验，与插件
 Agent 0.2.10 extends the same automatic preparation and local-only-before-website-consent behavior to macOS/Linux/Windows arm64/x64. POSIX uses the Perl readiness bridge; Windows uses native PowerShell and an OS file lease, with no Windows Perl dependency. Claude hooks and MCP use official Git Bash on Windows; Codex hooks use commandWindows.
 
 Windows uses built-in Windows PowerShell 5.1 (`powershell.exe`); no PowerShell 7 installation is required. The fixed .NET Framework helper detects the native OS ISA through IsWow64Process2 even when Git Bash or the shell is emulated. Git for Windows is used by the declared Claude hooks and both MCP commands (待追认 as a package prerequisite).
+
+## Local shortcuts
+
+| Workflow | Claude Code | Codex |
+| --- | --- | --- |
+| Current device, reports and 30-day contributions | `/hanamesh:hanamesh` | `$hanamesh` |
+| Search the plugin directory | `/hanamesh:hanamesh-search` | `$hanamesh-search` |
+| View points | `/hanamesh:hanamesh-points` | `$hanamesh-points` |
+
+Claude Code displays the unqualified names when the installed host supports short names and they are available. Codex also exposes the skills through its skill picker. The same local tools are available in supported desktop hosts. Installation links describe commands for the current host, and binding still uses the existing website confirmation.
