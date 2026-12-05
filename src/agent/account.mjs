@@ -1,5 +1,6 @@
 import {requestJSON} from './runtime.mjs';
 import {refreshOnboarding} from './onboarding.mjs';
+import {beginWithdrawal} from './withdraw.mjs';
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const numeric = value => typeof value === 'number' && Number.isFinite(value);
@@ -81,6 +82,13 @@ export async function devices(r) {
 export async function bind(r) {
   const value = await refreshOnboarding(r, {link:true});
   return value.state === 'pending' ? {state:value.state, websiteUrl:value.url, expiresAt:value.expiresAt} : {state:value.state};
+}
+
+export async function unbind(r, {deviceId}) {
+  const withdrawal = await beginWithdrawal(r, {deviceId});
+  if (withdrawal?.localUnlink?.state === 'removed') return withdrawal.localUnlink;
+  return {state:withdrawal?.localUnlink?.state ?? 'pending', deviceId,
+    code:withdrawal?.localUnlink?.code ?? withdrawal?.code ?? null};
 }
 
 export async function contributions(r, {after, to = new Date().toISOString()} = {}) {
