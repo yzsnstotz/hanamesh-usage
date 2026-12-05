@@ -25,7 +25,7 @@ export function hookOutcome(payload,channel) {
   return null;
 }
 /** Only the tool identifier and a narrowly recognized call/read expression are inspected in memory.
- * Never open transcript_path, persist tool_input/tool_response, evaluate code, or record prompts. */
+ * The hook does not open transcripts, persist tool_input/tool_response, evaluate code, or record prompts. */
 export function projectHook(payload,channel,installed,now=Date.now()) {
   if (!['claude','codex'].includes(channel) || !['PreToolUse','PostToolUse','PostToolUseFailure'].includes(payload.hook_event_name)) return null;
   const name = payload.tool_name;

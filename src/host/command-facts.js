@@ -7,7 +7,7 @@
  * @param {any} caller
  * @returns {CommandSource|null}
  */
-function ownerOf(caller) {
+export function ownerOf(caller) {
   const seen=new Set();
   for(let fiber=caller?.fiber;fiber&&!seen.has(fiber);fiber=fiber.parent?.fiber) {
     seen.add(fiber);
