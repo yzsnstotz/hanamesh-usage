@@ -1,4 +1,4 @@
-import {bind, contributions, devices, points} from './account.mjs';
+import {bind, contributions, devices, points, unbind} from './account.mjs';
 import {plugin, search} from './discovery.mjs';
 import {status} from './status.mjs';
 
@@ -38,6 +38,9 @@ const tools = [
   read('hanamesh_reports', '查看本机上报进度、未确认状态和拒收原因。', schema({page}), reports, {...annotations, openWorldHint:false}),
   read('hanamesh_devices', '查看当前设备的绑定状态及账号设备。', schema(), devices),
   read('hanamesh_bind', '仅在用户明确要求绑定本机时准备网站确认链接。', schema(), bind, {...annotations, readOnlyHint:false}),
+  read('hanamesh_unbind', '仅在用户确认后停止本机采集并移除当前共享设备凭据。', schema({
+    deviceId:{type:'string',pattern:'^[A-Za-z0-9_-]{43}$'}, confirm:{type:'boolean',const:true},
+  }, ['deviceId','confirm']), unbind, {...annotations, readOnlyHint:false, destructiveHint:true}),
   read('hanamesh_contributions', '查看网站口径的近 30 天贡献，支持续页。', schema({after,to}), contributions),
 ];
 
@@ -48,6 +51,7 @@ function valid(args, {required, properties}) {
     required.every(key => Object.hasOwn(args, key)) && Object.entries(args).every(([key, value]) => {
       if (!Object.hasOwn(properties, key)) return false;
       const rule = properties[key];
+      if (rule.type === 'boolean') return typeof value === 'boolean' && value === rule.const;
       if (rule.type === 'integer') return Number.isSafeInteger(value) && value >= rule.minimum && value <= rule.maximum;
       return typeof value === 'string' && Boolean(value.trim()) && value.length <= (rule.maxLength ?? 160) &&
         (!rule.pattern || new RegExp(rule.pattern, 'u').test(value));

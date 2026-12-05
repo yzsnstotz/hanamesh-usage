@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {mkdtemp, readFile, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {callTool, toolDescriptions} from '../src/agent/tools.mjs';
+import {finishWithdrawal} from '../src/agent/withdraw.mjs';
 
 const origin = 'http://127.0.0.1:9183';
 const website = 'http://127.0.0.1:9184';
@@ -22,10 +25,11 @@ test('local tools advertise scoped schemas and the installed native skill names'
   const byName = Object.fromEntries(toolDescriptions.map(row => [row.name,row]));
   assert.deepEqual(Object.keys(byName).sort(), [
     'hanamesh_bind','hanamesh_contributions','hanamesh_devices','hanamesh_plugin',
-    'hanamesh_points','hanamesh_reports','hanamesh_search','hanamesh_status',
+    'hanamesh_points','hanamesh_reports','hanamesh_search','hanamesh_status','hanamesh_unbind',
   ]);
   assert.equal(byName.hanamesh_bind.annotations.readOnlyHint,false);
   assert.equal(byName.hanamesh_reports.annotations.openWorldHint,false);
+  assert.equal(byName.hanamesh_unbind.annotations.destructiveHint,true);
   for (const name of ['hanamesh','hanamesh-search','hanamesh-points']) {
     const path = new URL('../agent/skills/' + name + '/SKILL.md', import.meta.url);
     const document = await readFile(path,'utf8');
@@ -104,4 +108,50 @@ test('directory projects public cards and builds install commands only from the 
   assert.equal(value.usage.uses30d,5);
   assert.equal(value.score.dimensions.usefulness,9);
   assert.equal(Object.hasOwn(value,'tokenPrice'),false);
+});
+
+test('unlink requires confirmation, preserves the credential until a committed withdrawal, then returns the website', async t => {
+  const agentHome = await mkdtemp(join(tmpdir(),'hm-agent-unlink-'));
+  t.after(() => rm(agentHome,{recursive:true,force:true}));
+  const deviceId = 'a'.repeat(43);
+  const consentId = 'ffffffff-eeee-4ddd-addd-cccccccccccc';
+  const calls = [];
+  let canForgetDevice = false;
+  let committed = false;
+  let currentDevice = deviceId;
+  const r = {agentHome, config:{websiteOrigin:website,requestTimeoutMs:2000},
+    store:{withdraw:async () => {calls.push('clearLocal');}},
+    call:async input => {
+      calls.push(input.operation);
+      if (input.operation === 'state') return {deviceId:currentDevice,canForgetDevice};
+      if (input.operation === 'consent') return {consent:{consentId}};
+      if (input.operation === 'withdraw') {
+        assert.equal(input.deviceId,deviceId);
+        return {consentId,deletedEvents:2,state:'withdrawn',barrier:committed ? 'committed' : 'pending-host-commit'};
+      }
+      assert.equal(input.operation,'forgetDevice');
+      assert.equal(input.deviceId,deviceId);
+      assert.equal(input.consentId,consentId);
+      const receipt=JSON.parse(await readFile(join(agentHome,'withdrawal.json'),'utf8'));
+      assert.equal(receipt.barrier,'committed');
+      currentDevice=null;
+      return {deviceId,forgotten:true};
+    }};
+  await assert.rejects(callTool(r,'hanamesh_unbind',{deviceId,confirm:false}), /AGENT_TOOL_INPUT_INVALID/);
+  assert.deepEqual(calls,[]);
+  await assert.rejects(callTool(r,'hanamesh_unbind',{deviceId,confirm:true}), /AGENT_DEVICE_FORGET_UNAVAILABLE/);
+  assert.deepEqual(calls,['state']);
+  canForgetDevice=true;
+  await assert.rejects(callTool(r,'hanamesh_unbind',{deviceId:'b'.repeat(43),confirm:true}), /AGENT_DEVICE_CHANGED/);
+  const pending=await callTool(r,'hanamesh_unbind',{deviceId,confirm:true});
+  assert.equal(pending.state,'pending');
+  assert.equal(pending.code,'AGENT_WITHDRAWAL_UNCONFIRMED');
+  assert.equal(currentDevice,deviceId);
+  assert.equal(calls.includes('forgetDevice'),false);
+  committed=true;
+  const closed=await finishWithdrawal(r);
+  assert.deepEqual(closed.localUnlink,{state:'removed',deviceId,websiteUrl:website+'/me/devices'});
+  assert.equal(currentDevice,null);
+  assert.deepEqual(await callTool(r,'hanamesh_unbind',{deviceId,confirm:true}),closed.localUnlink);
+  assert.equal(calls.filter(name=>name==='forgetDevice').length,1);
 });

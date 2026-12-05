@@ -26,7 +26,7 @@ if(command==='mcp'||command==='mcp-ready') {
 
       const core=await r.call({operation:'state'});
       const withdrawal=await readJSON(join(r.agentHome,'withdrawal.json'),null);
-      if(withdrawal?.state==='pending') {
+      if(withdrawal?.state==='pending'||withdrawal?.localUnlink?.state==='pending') {
         await finishWithdrawal(r);
       }
       if(await localRecordingEnabled(r,core)) {
