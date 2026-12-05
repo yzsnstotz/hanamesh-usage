@@ -53,10 +53,16 @@ test('device reads sign the path, keep private fields out, and carry the contrib
     if (url.pathname === '/v1/custody/me/points') return Response.json({
       bindingStatus:'BOUND',totalPoints:4,hanas:[{hanaId:'hana-a',points:3,pending:1,userPoints:{compute:2}}],
     });
-    if (url.pathname === '/v1/custody/me/ledger') return Response.json({items:[
-      {id:'2',kind:'claim-credit',asset:'token:fixture',amount:'20',direction:'credit',createdAt:now},
-      {id:'1',kind:'points-compute',hanaId:'hana-a',asset:'pts:hana-a',amount:'2',direction:'credit',createdAt:now},
-    ]});
+    if (url.pathname === '/v1/custody/me/ledger') {
+      if (!url.searchParams.has('after')) return Response.json({items:Array.from({length:50},(_,i)=>({
+        id:'ledger-' + i,kind:'claim-credit',asset:'token:fixture',amount:'20',direction:'credit',createdAt:now,
+      }))});
+      assert.equal(url.searchParams.get('after'),'ledger-49');
+      return Response.json({items:[
+        {id:'2',kind:'points-compute',hanaId:'hana-a',asset:'pts:hana-a',amount:'0',direction:'credit',createdAt:now},
+        {id:'1',kind:'points-compute',hanaId:'hana-a',asset:'pts:hana-a',amount:'2',direction:'credit',createdAt:now},
+      ]});
+    }
     assert.equal(url.pathname,'/v1/usage/me/contributions');
     assert.equal(url.searchParams.get('to'),now);
     assert.equal(url.searchParams.get('after'),'same-window');
