@@ -14,15 +14,21 @@ export function cardRun(argv=process.argv.slice(2),env=process.env){
   if(!card||!/^[A-Z0-9]+(?:-[A-Z0-9]+)+$/.test(card)||!options.run)throw Error('CARD_RUN_REQUIRED');
   const root=resolve(env.HANAMESH_RUNS_ROOT??join(homedir(),'.cache/hanamesh-runs'));
   if(basename(root)!=='hanamesh-runs'||basename(dirname(root))!=='.cache'||root.split(sep).some(isDshComponent))throw Error('RUNS_ROOT_NOT_ISOLATED');
+  // Ask the filesystem for component names, including Windows short-name expansions.
+  const canonicalRoot=realpathSync.native(root);
+  if(canonicalRoot.split(sep).some(isDshComponent))throw Error('RUNS_ROOT_NOT_ISOLATED');
   const cardRoot=join(root,card),run=resolve(options.run),child=relative(cardRoot,run);
   if(child==='..'||child.startsWith('..'+sep)||isAbsolute(child))throw Error('RUN_NOT_THIS_CARD');
   // Resolve existing paths to prevent a card-local symlink from reaching another card/profile.
-  if(realpathSync(cardRoot)!==cardRoot||realpathSync(run)!==run||!statSync(run).isDirectory())throw Error('RUN_NOT_THIS_CARD');
+  if(realpathSync.native(cardRoot)!==cardRoot||realpathSync.native(run)!==run||!statSync(run).isDirectory())throw Error('RUN_NOT_THIS_CARD');
   if(!ownedByCurrentUser(run))throw Error('RUN_NOT_OWNED');
   return {card,run,args};
 }
-/** Win32 path components are case-insensitive and ignore trailing dots and spaces, so .DSH, .Dsh and '.dsh.' are .dsh. */
-function isDshComponent(part){return process.platform==='win32'?part.replace(/[. ]+$/,'').toLowerCase()==='.dsh':part==='.dsh';}
+// Win32 ignores trailing dots/spaces. macOS can use case-insensitive volumes.
+function isDshComponent(part){
+  if(process.platform==='win32')return part.replace(/[. ]+$/,'').toLowerCase()==='.dsh';
+  return (process.platform==='darwin'?part.toLowerCase():part)==='.dsh';
+}
 /** POSIX compares the owner uid. Windows stat has no owner (uid is always 0), so the directory's owner SID must be
  * exactly this process token's user SID; a group owner (e.g. BUILTIN\Administrators) or an unreadable owner is refused. */
 function ownedByCurrentUser(path){
