@@ -14,12 +14,14 @@ async function inventory(root,prefix=''){
 const [coreTarball,outputPath]=process.argv.slice(2);
 if(!coreTarball||!outputPath)throw new Error('Usage: node tools/package-agent.mjs <core.tgz> <new-output-directory>');
 const output=resolve(outputPath),temp=await mkdtemp(join(tmpdir(),'hm-agent-pack-'));
+const coreVersionsWithLocalUnlink=['0.5.1','0.6.0'];
 try {
   verifyNativeHelper();
   const result=spawnSync(process.platform==='win32'?join(process.env.SystemRoot,'System32/tar.exe'):'tar',['-xzf',resolve(coreTarball),'-C',temp],{encoding:'utf8',env:{...process.env,LC_ALL:'C'}});
   if(result.status!==0)throw new Error('CORE_ARTIFACT_UNREADABLE');
   const core=JSON.parse(await readFile(join(temp,'package/package.json'),'utf8'));
-  if(core.name!=='@hanamesh/core'||!['0.3.28','0.4.0','0.5.0','0.5.1'].includes(core.version))throw new Error('CORE_ARTIFACT_INVALID');
+  const requiresLocalUnlink=coreVersionsWithLocalUnlink.includes(core.version);
+  if(core.name!=='@hanamesh/core'||(!requiresLocalUnlink&&!['0.3.28','0.4.0','0.5.0'].includes(core.version)))throw new Error('CORE_ARTIFACT_INVALID');
   const probeHome=join(temp,'core-probe');await mkdir(probeHome);
   const verifyCoreCapability=async (entry)=>{
     const probe=spawnSync(process.execPath,[entry],{encoding:'utf8',input:JSON.stringify({config:{sharedHome:probeHome,serverOrigin:null,websiteOrigin:null},input:{operation:'state'}}),env:{PATH:process.env.PATH,HOME:temp,USERPROFILE:temp,SystemRoot:process.env.SystemRoot,TEMP:temp,TMP:temp}});
@@ -27,7 +29,7 @@ try {
     try { state=JSON.parse(probe.stdout).result; }
     catch { throw Error('CORE_AGENT_CAPABILITY_REQUIRED'); }
     if(probe.status!==0||state?.agentProtocolVersion!==2||(await readdir(probeHome)).length!==0)throw Error('CORE_AGENT_CAPABILITY_REQUIRED');
-    if(core.version==='0.5.1'&&state.canForgetDevice!==true)throw Error('CORE_AGENT_LOCAL_UNLINK_REQUIRED');
+    if(requiresLocalUnlink&&state.canForgetDevice!==true)throw Error('CORE_AGENT_LOCAL_UNLINK_REQUIRED');
     return state;
   };
   await verifyCoreCapability(join(temp,'package/lib/agent-cli.js'));

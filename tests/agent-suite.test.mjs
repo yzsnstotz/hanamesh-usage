@@ -30,3 +30,22 @@ test('packed suite includes Core CLI import closure and byte anchored component 
  assert.equal(computation.status,0,computation.stderr);
  assert.notEqual(spawnSync(process.execPath,['tools/package-agent.mjs',tar,out],{encoding:'utf8'}).status,0,'existing output must not be merged or deleted');
 });
+
+test('Core 0.6.0 must expose local device unlink before Agent packaging', async t => {
+  const root = await agentHome(t, 'hm-suite-core-unlink-');
+  await mkdir(join(root, 'package/lib'), {recursive: true});
+  await writeFile(join(root, 'package/package.json'), JSON.stringify({
+    name: '@hanamesh/core',
+    version: '0.6.0',
+    type: 'module',
+  }));
+  await writeFile(join(root, 'package/lib/agent-cli.js'),
+    'console.log(JSON.stringify({result: {agentProtocolVersion: 2, canForgetDevice: false}}));\n');
+  const archive = join(root, 'core.tgz');
+  const tar = process.platform === 'win32' ? join(process.env.SystemRoot, 'System32/tar.exe') : '/usr/bin/tar';
+  assert.equal(spawnSync(tar, ['-czf', archive, '-C', root, 'package']).status, 0);
+
+  const result = spawnSync(process.execPath, ['tools/package-agent.mjs', archive, join(root, 'suite')], {encoding: 'utf8'});
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /CORE_AGENT_LOCAL_UNLINK_REQUIRED/);
+});
