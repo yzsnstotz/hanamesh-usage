@@ -35,3 +35,22 @@ test('Q61 missing, mismatched, traversal, symlink and personal paths are rejecte
   const outside=mkdtempSync(join(tmpdir(),'usage-outside-'));t.after(()=>rmSync(outside,{recursive:true,force:true}));symlinkSync(outside,join(runs,card,'escape'));
   assert.throws(()=>cardRun(['--card',card,'--run',join(runs,card,'escape')],env),/RUN_NOT_THIS_CARD/);
 });
+
+test('the native root name is checked before allowing a card run',async t=>{
+  const {cardRun}=await import('../tools/card-run.mjs');
+  const protectedRoot=join(parent,'.dsh','.cache','hanamesh-runs');
+  const native=t.mock.method(realpathSync,'native',path=>{
+    assert.equal(path,runs);
+    return protectedRoot;
+  });
+  assert.throws(()=>cardRun(['--card',card,'--run',run],{HANAMESH_RUNS_ROOT:runs}),/RUNS_ROOT_NOT_ISOLATED/);
+  assert.equal(native.mock.callCount(),1);
+});
+
+test('macOS refuses case variants of a personal profile before any directory read',{skip:process.platform!=='darwin'},async()=>{
+  const {cardRun}=await import('../tools/card-run.mjs');
+  for(const name of ['.DSH','.Dsh']) {
+    const root=join(parent,name,'.cache','hanamesh-runs');
+    assert.throws(()=>cardRun(['--card',card,'--run',run],{HANAMESH_RUNS_ROOT:root}),/RUNS_ROOT_NOT_ISOLATED/);
+  }
+});

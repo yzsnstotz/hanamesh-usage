@@ -38,7 +38,7 @@ async function setup(t,{fault='once',response=unknown,file=null,hold=null}={}){
   const store=new EventStore(global);
   const record=createRecordSeat({store,getConsent:core.getConsent,getDeviceId:core.getDeviceId,signEvent:event=>signUsageEvent(core,event)});
   assert.equal((await record(originalFact())).disposition,'recorded');
-  const before=plain(snapshot),reporter=createUsageReporter({store,link:{get:()=>core},uploadIntervalMs:60000,uploadBatchSize:200,fetchImpl:async(_url,options)=>{const policy=sharedSettingsResponse(_url,options);if(policy)return policy;
+  const before=plain(snapshot),reporter=createUsageReporter({store,link:{get:()=>core},uploadIntervalMs:60000,uploadBatchSize:200,now:()=>Date.parse(originalFact().occurredAt)+1000,fetchImpl:async(_url,options)=>{const policy=sharedSettingsResponse(_url,options);if(policy)return policy;
     requests.push({body:options.body,headers:options.headers});
     if(hold){hold.entered.resolve();await hold.release.promise;}
     afterResponse=true;return response();
@@ -85,7 +85,7 @@ if(!process.env.USAGE_Q384_OBSERVE_CHILD){
     const core={...provider.service,getSession:()=>({...provider.service.getSession(),registration:'registered'}),signRequest:input=>{auth++;return provider.service.signRequest(input);}};
     const record=createRecordSeat({store,getConsent:core.getConsent,getDeviceId:core.getDeviceId,signEvent:event=>signUsageEvent(core,event)});
     await record(originalFact());const before=plain(snapshot);reject=true;
-    const reporter=createUsageReporter({store,link:{get:()=>core},uploadIntervalMs:60000,uploadBatchSize:200,fetchImpl:async(url,options)=>{const policy=sharedSettingsResponse(url,options);if(policy)return policy;requests++;return unknown();}});t.after(()=>reporter.stop());reporter.start();
+    const reporter=createUsageReporter({store,link:{get:()=>core},uploadIntervalMs:60000,uploadBatchSize:200,now:()=>Date.parse(originalFact().occurredAt)+1000,fetchImpl:async(url,options)=>{const policy=sharedSettingsResponse(url,options);if(policy)return policy;requests++;return unknown();}});t.after(()=>reporter.stop());reporter.start();
     const outcome=await settle(reporter.runOnce());assert.equal(requests,0,'without a durable attempt marker, the request must not enter the transport');assert.equal(auth,0);
     assert.deepEqual(outcome,{value:'stopped'});assert.equal(reporter.health().state,'stopped');assert.equal(reporter.health().lastError,'UPLOAD_STATE_PERSIST_FAILED');
     assert.equal(reporter.delivery(store.getSnapshot().events[0]).delivery,'pending','zero transport attempts is not a formal server unknown');assert.deepEqual(plain(snapshot),before);

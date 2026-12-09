@@ -1,4 +1,5 @@
 import type { Filter, QueryResult, UploadState, UsageEvent, UsageReceipt } from '../core/index.js';
+import type { ContributionPage } from './contribution-page.js';
 import type {} from '@deepseek-ai/dsh-agent';
 import type {} from '@deepseek-ai/dsh-session-persistence';
 export interface Config {
@@ -17,7 +18,7 @@ export interface Config {
 }
 export interface PanelEvent {
   eventId:string; deviceId:string; hanaRef:string; action:UsageEvent['action']; occurredAt:string;
-  source:UsageEvent['source']; sourcePlugin:string|null; evidenceRef:string|null;
+  source:UsageEvent['source']; tokens?:number|null; sourcePlugin:string|null; evidenceRef:string|null;
   signature:{state:'success'|'failure'|'unknown';code:string|null}; upload:UsageEvent['upload'];
 }
 export interface UsagePolicy {eventRetentionDays:number;queryLimit:number;maxQueryLimit:number}
@@ -32,7 +33,7 @@ export interface PanelSnapshot {
 /** rc.7：`sourceHanaRef` / `targetRef` / `receipt` 可选；`receipt` 只允许配 `action:'use'`。 */
 export interface RecordInput { hanaRef:string; action:'open'|'use'; occurredAt?:string; idempotencyKey:string; sourcePlugin:string; sourceHanaRef?:string|null; targetRef?:string|null; receipt?:UsageReceipt|null }
 export interface RecordResult { disposition:'recorded'|'duplicate'|'withheld'|'rejected'; eventId?:string; code?:string }
-export interface SharedUsageSettings {version:number;uploadIntervalMs:number;catalogRefreshMs:number;backfillWindowDays:number;countUnconfirmedCalls:boolean}
+export interface SharedUsageSettings {version:number;uploadIntervalMs:number;catalogRefreshMs:number;backfillWindowDays:number;countUnconfirmedCalls:boolean;computeMaxTokensPerEvent?:number}
 export interface HealthSnapshot {
   pending:number;
   recoveryComplete:boolean;
@@ -42,7 +43,7 @@ export interface HealthSnapshot {
   deviceId:string|null;
   outbox:{state:'idle'|'uploading'|'backoff'|'offline'|'stopped'|'unconfirmed';pending:number;sent:number;duplicate:number;rejected:number;lastUploadAt:string|null;nextAttemptAt:string|null;lastError:string|null;uploadIntervalMs:number|null;settings:SharedUsageSettings|null};
   withdrawal:{requestedAt:string;deviceId:string;state:'pending'|'sent'|'offline'|'unconfirmed';attempts:number;deletedEvents:number|null;lastError:string|null}|null;
-  inventory:{available:boolean;source:'plugin-manager'|'none';lastScanAt:string|null;lastError:string|null;failureKind:string|null;unreadable:number;detail:{package:string;serviceKey:string;methods:string[]}|null};
+  inventory:{available:boolean;source:'plugin-manager'|'none';lastScanAt:string|null;lastError:string|null;failureKind:string|null;skipped:{name:string|null;reason:string}[];detail:{package:string;serviceKey:string;methods:string[]}|null};
   filtered:{commands:number;pages:number};
 }
 /** `hostNote`: the server's optional note on a stored event (C-USAGE, e.g. USAGE_POINTS_SCORING_DISABLED for official plugins); null when absent. */
@@ -53,11 +54,12 @@ export interface RemoteSnapshot {
   code:'CORE_UNAVAILABLE'|'DEVICE_UNAVAILABLE'|'SERVER_ORIGIN_UNAVAILABLE'|'REMOTE_UNAUTHORIZED'|'REMOTE_UNAVAILABLE'|'REMOTE_RESPONSE_INVALID'|null;
   httpStatus:number|null; checkedAt:string;
 }
+export type { ContributionPage } from './contribution-page.js';
 export interface UsageService {
-  resendEvents(input:ResendEventsInput):Promise<ResendEventsResult>;
   observeCollection(): Promise<CollectionObservation>;
   /** Read-only, user-triggered: never writes local state and never collects. */
   remote(): Promise<RemoteSnapshot>;
+  contributions(cursor:string|null, signal?:AbortSignal): Promise<ContributionPage|null>;
   query(filter?: Filter): QueryResult;
   export(filter?: Filter): QueryResult;
   events(filter?: {state?: UploadState; limit?: number; after?: string}): {total:number;events:UsageEvent[]};
@@ -66,13 +68,6 @@ export interface UsageService {
   panel(): PanelSnapshot;
   drain(): Promise<void>;
   reconcile(): Promise<void>;
-}
-export interface ResendEventsInput {readonly eventIds:readonly string[]}
-export interface ResendEventsResult {
-  state:'processed'|'withheld'|'rejected';
-  code:null|'RESEND_INPUT_INVALID'|'RESEND_EVENT_UNAVAILABLE'|'CORE_UNAVAILABLE'|'USAGE_UNAVAILABLE'|'UPLOAD_STATE_PERSIST_FAILED'|'RESEND_FAILED';
-  events:{eventId:string;delivery:'pending'|'confirmed'|'rejected'|'unconfirmed';code:string|null}[];
-  health:HealthSnapshot|null;
 }
 export interface CollectionObservation {
   state:'processed'|'failed';code:null|'COLLECTION_FAILED'|'USAGE_UNAVAILABLE';through:number|null;

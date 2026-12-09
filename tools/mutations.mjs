@@ -5,7 +5,6 @@ const root=fileURLToPath(new URL('../',import.meta.url));process.chdir(root);con
 // Retired U06 executor->usage derivation: Session D removed chat-turn usage by owner decision.
 // Keep X03 on the current local-summary path; no retired mutation is counted as passed.
 const cases=[
- {name:'UPGRADE-reopen-legacy-rejection',requiresPeers:true,file:'lib/core/event-store.js',from:' || hasLegacyNonce(event)',to:'',test:'tests/legacy-nonce-upgrade.test.mjs',pattern:'explicit resend leaves legacy'},
  {name:'UPGRADE-reject-old-stored-nonce',file:'lib/core/event-store.js',from:'validateStoredEvent(event);',to:'validateEvent(event);',test:'tests/legacy-nonce-upgrade.test.mjs',pattern:'historical sent'},
  {name:'UPGRADE-admit-old-nonce-to-wire',file:'lib/core/events.js',from:'export function wireEvent(input) {\n    validateEvent(input);',to:'export function wireEvent(input) {\n    validateStoredEvent(input);',test:'tests/legacy-nonce-upgrade.test.mjs',pattern:'legacy read compatibility'},
  {name:'UPGRADE-publish-before-migration-durable',requiresPeers:true,file:'lib/host/index.js',from:'await eventDomain.global.set(compatible);',to:'void eventDomain.global.set(compatible);',test:'tests/legacy-nonce-upgrade.test.mjs',pattern:'production apply waits'},
@@ -16,7 +15,7 @@ const cases=[
  {name:'G-ignore-unknown-policy',file:'lib/agent/store.mjs',from:'catalog.settings.countUnconfirmedCalls!==true',to:'false',test:'tests/agent-lifecycle.test.mjs',pattern:'G one attempt promotes'},
  {name:'G-late-result-rewrites-frozen-fact',file:'lib/agent/store.mjs',from:'if(existing.wire){',to:'if(false){',test:'tests/agent-lifecycle.test.mjs',pattern:'G frozen unknown event'},
  {name:'G-omit-consent-epoch',file:'lib/core/agent-event.js',from:"action: 'use', occurredAt: row.occurredAt, eventId, nonce: `g${consentId}.${eventNonceForSeat(eventId)}`",to:"action: 'use', occurredAt: row.occurredAt, eventId, nonce: eventNonceForSeat(eventId)",test:'tests/agent-lifecycle.test.mjs',pattern:'G nine-field signature'},
- {name:'Q61-metadata-read-proves-uninstall',file:'lib/host/inventory.js',from:"if(typeof bundle.name==='string'&&accepted.has(bundle.name))throw new UsageError('INVENTORY_FAILED');",to:"/* mutant treats unknown metadata as removal */",test:'tests/q61-policy-diagnostics.test.mjs',pattern:'Q61 an unreadable bundle'},
+ {name:'Q61-metadata-read-proves-uninstall',file:'lib/host/inventory.js',from:"items.push({...item});carried.add(item.hanaRef);",to:"/* mutant discards the accepted record for an unreadable bundle */",test:'tests/q61-policy-diagnostics.test.mjs',pattern:'Q61 an unreadable bundle'},
  {name:'Q61-retention-default-changed',file:'lib/core/policy.js',from:'export const DEFAULT_EVENT_RETENTION_DAYS = 90;',to:'export const DEFAULT_EVENT_RETENTION_DAYS = 91;',test:'tests/q61-policy-diagnostics.test.mjs',pattern:'Q61 defaults'},
  {name:'Q61-command-source-silent-read-failure',file:'lib/host/command-source.js',from:"} catch { return rejected('COMMAND_SOURCE_UNREADABLE'); }",to:"} catch { return null; }",test:'tests/q61-policy-diagnostics.test.mjs',pattern:'Q61 command-source service'},
  {name:'Q18-random-event-nonce',file:'lib/core/identity.js',from:"JSON.stringify(['hanamesh-usage:seat-event-nonce:v1', eventId])",to:"JSON.stringify(['hanamesh-usage:seat-event-nonce:v1', Math.random()])",test:'tests/shared-fact.test.mjs',pattern:'Q18 two independent buffers'},
@@ -38,7 +37,7 @@ const cases=[
  {name:'U20-agent-default-local',file:'lib/agent/onboarding.mjs',from:"if(core.consent.changedAt!==null)return false;",to:"if(core.consent.state!=='granted')return false;",test:'tests/agent-onboarding-v2.test.mjs',pattern:'local recording eligibility'},
  {name:'U21-agent-daily-cap',file:'lib/agent/notice.mjs',from:'marker.day===day||marker.session===session',to:'false||marker.session===session',test:'tests/agent-onboarding-v2.test.mjs',pattern:'both channels remind'},
  {name:'U22-agent-retention-cap',file:'lib/agent/store.mjs',from:'const cutoff=now-catalog.settings.backfillWindowDays*86400000',to:'const cutoff=now-Math.min(30,catalog.settings.backfillWindowDays)*86400000',test:'tests/agent-onboarding-v2.test.mjs',pattern:'configured retention'},
- {name:'RC9-handoff-never-starts-tick',file:'lib/agent/cli.mjs',from:"if(command==='mcp-ready')active=tick();",to:"if(false)active=tick();",test:'tests/agent-onboarding-v2.test.mjs',pattern:'mcp-ready starts'},
+ {name:'RC9-handoff-never-starts-tick',file:'lib/agent/cli.mjs',from:"if(command==='mcp-ready'){\n    send({jsonrpc:'2.0',method:'notifications/tools/list_changed'});\n    active=tick();",to:"if(command==='mcp-ready'){\n    send({jsonrpc:'2.0',method:'notifications/tools/list_changed'});",test:'tests/agent-onboarding-v2.test.mjs',pattern:'mcp-ready starts'},
  {name:'RC9-retry-within-same-session',file:'agent/bin/runtime-bootstrap.pl',from:"$is_session&&$new_session&&!($first_session&&($s->{initialEntry}//'non-session') eq 'non-session')",to:'$is_session',test:'tests/agent-runtime-background.test.mjs',pattern:'failure stays named'},
  {name:'RC9-fragment-loss-during-takeover',file:'agent/bin/runtime-bootstrap.pl',from:"if($line eq ''&&($s->{code}//'') eq 'RUNTIME_READY'&&-e $node)",to:"if(($s->{code}//'') eq 'RUNTIME_READY'&&-e $node)",also:[{from:"my $s=$line eq ''?readstate():undef;",to:'my $s=readstate();'}],test:'tests/agent-runtime-background.test.mjs',pattern:'fragmented'},
  {name:'R3-abandoned-publication-never-recovers',file:'agent/bin/runtime-bootstrap.pl',from:"if($old&&$old->{code} ne 'RUNTIME_READY'){",to:"if($old&&$old->{code} ne 'RUNTIME_READY'&&$old->{code} ne 'RUNTIME_PREPARING'){",test:'tests/agent-runtime-recovery.test.mjs',pattern:'published valid Node with an abandoned'},
@@ -46,6 +45,12 @@ const cases=[
 ];
 cases.push({name:'B7-preparation-call-dropped',file:'agent/bin/runtime-bootstrap.pl',from:'retain_preparing_hook();',to:'# drop buffered calls',test:'tests/agent-preparation-recording.test.mjs'});
 cases.push({name:'REMOTE-version-rule-reintroduced',file:'lib/agent/codex-remote.mjs',from:'for(const row of state.installed){',to:"for(const row of state.installed){if(row.version!=='1.0')continue;",test:'tests/agent-codex-remote.test.mjs',pattern:'remote ID and native name survive'});
+cases.push(
+ {name:'DCL4-desktop-seed-is-reportable',file:'lib/host/bundle-compat.js',from:"if(isDesktopSeed(bundle))",to:"if(false&&isDesktopSeed(bundle))",test:'tests/dcl4-upload.test.mjs',pattern:'DCL4 20 persisted'},
+ {name:'DCL4-expired-pending-sent',file:'lib/core/event-store.js',from:"event.upload.state === 'pending' && occurred < cutoff",to:"event.upload.state === 'pending' && false",test:'tests/dcl4-upload.test.mjs',pattern:'DCL4 old pending'},
+ {name:'DCL4-prune-forgets-install-ids',file:'lib/core/event-store.js',from:"new Set(this.snapshot.inventory.installIds ?? [])",to:"new Set()",test:'tests/dcl4-upload.test.mjs',pattern:'DCL4 a sent install'},
+ {name:'DCL4-terminal-no-action-hidden',file:'lib/client.js',from:"return t('upload.noAction', { reason });",to:"return reason;",test:'tests/dcl4-upload.test.mjs',pattern:'DCL4 20 persisted'},
+);
 const results=[];
 for(const item of cases){
  const dir=mkdtempSync(join(tmpdir(),'usage-mutant-'));

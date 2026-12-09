@@ -1,9 +1,10 @@
 import { createElement as h, useEffect, useState, useRef } from 'react';
+import type { ContributionPage } from '../host/contribution-page.js';
 
 /** Public Settings Slot subset used here; mirrors the frozen platform contract. */
 interface SettingsSlots {
   inject(name:string, mount:()=>()=>void):unknown;
-  register(options:{name:string;id?:string;key?:string;order:number;label:string}, component:import('react').ComponentType<any>):()=>void;
+  register(options:{name:string;id?:string;key?:string;order:number;label:string|(()=>string)}, component:import('react').ComponentType<any>):()=>void;
 }
 interface PageSource {entryId:string;moduleName:string;surface:string}
 type IssueResult={disposition:string;credential?:string};
@@ -13,7 +14,7 @@ interface PagesRemote {
 }
 interface ClientContext {
   slots:SettingsSlots;
-  layout?:{selectPanel(id:string):void};
+  locale?:UsageLocale;
   remote:{$mount(contribution:import('@deepseek-ai/dsh-typert-protocol').TypertRemoteContribution):Promise<()=>void>;hanameshUsagePages:PagesRemote};
   on(name:'internal/get',listener:(caller:unknown,name:string,error:unknown,next:()=>unknown)=>unknown):()=>void;
   effect(fn:()=>unknown):unknown;
@@ -23,6 +24,213 @@ interface Carrier { fetch?(input:string|URL, init:RequestInit):Promise<Response>
 declare global { interface Window { __DSH_TRANSPORT__?:Carrier } }
 
 export const inject=['slots','remote'];
+
+/** DSH locale service (@deepseek-ai/dsh-client-locale LocaleFace subset), injected optionally at runtime. */
+interface UsageLocale {
+  register(ns:string,dicts:Record<string,Record<string,string>>):()=>void;
+  bind(ns:string):(key:string,params?:Record<string,unknown>)=>string;
+  getSnapshot():{active:string};
+  subscribe(fn:()=>void):()=>void;
+}
+/** Page text follows DSH's current language (Settings → General → Language, else the system language, else English).
+ * zh and en are provided; DSH resolves other languages through its fallback chain, which ends at English. */
+export const usageMessages:Record<'zh'|'en',Record<string,string>>={
+  zh:{
+    "upload.healthy":"● 正常上报",
+    "upload.running":"● 正在上报",
+    "upload.paused":"上报暂停",
+    "upload.pauseUnknown":"暂时无法继续上报",
+    "metric.total":"本机记录",
+    "metric.received":"已上报",
+    "metric.pending":"等待上报",
+    "metric.rejected":"未被接收",
+    "metric.why":"为什么",
+    "contribution.title":"近 30 天贡献",
+    "contribution.account":"账号 · 最近 30 个完整 UTC 日",
+    "contribution.device":"本机 · 最近 30 个完整 UTC 日",
+    "contribution.empty":"这段时间没有贡献记录",
+    "contribution.devices":"设备",
+    "contribution.more":"加载更多",
+    "contribution.failed":"无法读取这一页",
+    "detail.title":"本机记录明细 · {count}",
+    "switch.title":"记录使用情况",
+    "switch.body":"记录插件的安装、打开、使用、卸载和相关回合的 token 数，不含对话和文件内容。",
+    "summary":"本机 {total} 条 · 已上报 {sent} · 等待 {pending} · 本机保留 {rejected}",
+    "lastUpload":"最近上报 {time}",
+    "reasons.footnote":"仅本机保留的记录无需处理。服务端会接收官方插件的有效记录，这些记录不计积分。",
+    "reason.USAGE_BACKFILL_EXPIRED":"已过期，仅本地保留",
+    "reason.expiredDays":"已超过 {days} 天补报期，仅本地保留",
+    "reason.USAGE_BUILTIN_LOCAL_ONLY":"内置组件不上报，仅本地保留",
+    "reason.USAGE_POINTS_EVENT_CONFLICT":"已处理过这条记录，本次未重复上报",
+    "upload.noAction":"{reason}。无需处理",
+    "reason.rejectedUnknown":"服务端未接收，记录已保留在本机",
+    "action.install":"安装",
+    "action.open":"打开",
+    "action.use":"使用",
+    "action.uninstall":"卸载",
+    "action.compute":"算力",
+    "reason.USAGE_POINTS_HANA_REF_UNRESOLVED":"该插件不在 HanaMesh 目录里，服务端没有接收（不计积分）",
+    "reason.USAGE_POINTS_HANA_ID_VERSION_UNSUPPORTED":"服务端无法识别该插件的目录编号，没有接收",
+    "reason.LEGACY_NONCE_UNSUPPORTED":"旧版记录无法按当前上传格式重传；已保留本机，请再次使用插件产生新记录",
+    "reason.USAGE_EVENT_HOST_REJECTED":"服务端没有接收这条记录",
+    "reason.USAGE_CLOCK_SKEW":"超出服务端允许的上报时间范围，仅本地保留",
+    "reason.USAGE_EVENT_CONFLICT":"服务端已记录过，本次未重复上报",
+    "reason.USAGE_NONCE_REUSED":"与服务端已有记录冲突",
+    "reason.USAGE_COMPUTE_USE_UNAVAILABLE":"同一回合的插件使用记录未获接收",
+    "reason.USAGE_COMPUTE_OVER_EVENT_CAP":"这条记录的 token 数超过单条上报上限",
+    "reason.USAGE_INPUT_INVALID":"记录格式没有通过服务端校验",
+    "reason.UPLOAD_UNAVAILABLE":"服务端暂时连不上，稍后会自动再传",
+    "reason.USAGE_SETTINGS_HTTP_404":"后端版本过旧，缺上报设置接口；升级后端后自动重试",
+    "reason.USAGE_EVENT_HOOK_FAILED":"服务端收到了，但处理这批记录时出错，整批没有写入；稍后会自动再传",
+    "reason.USAGE_RATE_LIMITED":"服务端限流，稍后会自动再传",
+    "reason.USAGE_IDENTITY_UNAVAILABLE":"服务端身份服务暂时不可用，稍后会自动再传",
+    "reason.UPLOAD_UNAUTHORIZED":"服务端不认这台设备的签名（设备可能还没注册）",
+    "reason.UPLOAD_RESPONSE_INVALID":"服务端的回复格式不对，记录先留在本机",
+    "reason.USAGE_STORAGE_UNAVAILABLE":"服务端存储结果未知，暂停自动重传",
+    "reason.UPLOAD_STATE_PERSIST_FAILED":"本机保存上报状态失败",
+    "reason.WITHDRAW_UNAVAILABLE":"删除服务端记录的请求暂时没有送达，会再试",
+    "reason.REASON_UNREADABLE":"服务端给了原因，但格式无法识别",
+    "reason.DEVICE_NOT_REGISTERED":"设备正在向服务端注册（打开数据授权后才注册），注册后自动上报",
+    "reason.CORE_SESSION_UNAVAILABLE":"暂时读不到 HanaMesh Core 的设备状态，稍后自动重试",
+    "reason.INVENTORY_SOURCE_UNAVAILABLE":"DSH 的插件管理服务不在，暂时读不到你装了哪些插件",
+    "reason.INVENTORY_SOURCE_UNREADABLE":"读取 DSH 插件管理服务出错",
+    "reason.INVENTORY_FAILED":"读取插件清单出错",
+    "reason.uploadHttp":"服务端回了 HTTP {status}，没有可读的错误码；稍后会自动再传",
+    "note.USAGE_POINTS_SCORING_DISABLED":"官方插件不计积分",
+    "note.HOST_NOTE_UNREADABLE":"服务端附了说明，但格式无法识别",
+    "upload.received":"已上报",
+    "upload.receivedNote":"已上报 · {note}",
+    "upload.pending":"等待上报",
+    "upload.pendingReason":"等待上报（{reason}）",
+    "records.unavailable":"使用记录读取失败（USAGE_PANEL_UNAVAILABLE）。可以点「刷新」再试；刷新不会采集或上报任何东西。",
+    "common.loading":"读取中…",
+    "consent.noCore":"没有找到 HanaMesh Core：不记录。请确认 HanaMesh Core 插件已安装并启用。",
+    "empty.offTitle":"使用记录已关闭",
+    "empty.offBody":"关闭期间不记录、不累计积分。",
+    "status.label":"按状态筛选",
+    "status.all":"全部",
+    "status.pending":"等待上报",
+    "status.sent":"已上报",
+    "status.rejected":"仅本地保留",
+    "empty.noneTitle":"还没有记录",
+    "empty.noMatchTitle":"没有符合筛选条件的记录",
+    "empty.noneBody":"装一个插件并在会话里用一次，这里就会出现记录。",
+    "table.label":"本设备使用记录",
+    "table.time":"时间",
+    "table.plugin":"插件",
+    "table.action":"动作",
+    "table.tokens":"Token 数",
+    "table.tokensUnavailable":"Token 数不可用",
+    "table.status":"状态",
+    "page.label":"HanaMesh 使用记录",
+    "nav.label":"使用记录",
+  },
+  en:{
+    "upload.healthy":"● Uploads operating normally",
+    "upload.running":"● Uploading",
+    "upload.paused":"Uploads paused",
+    "upload.pauseUnknown":"Uploads are temporarily unavailable",
+    "metric.total":"On this device",
+    "metric.received":"Received",
+    "metric.pending":"Waiting to upload",
+    "metric.rejected":"Not accepted",
+    "metric.why":"Why?",
+    "contribution.title":"Contributions over 30 days",
+    "contribution.account":"Account · Last 30 full UTC days",
+    "contribution.device":"This device · Last 30 full UTC days",
+    "contribution.empty":"No contributions in this period",
+    "contribution.devices":"Devices",
+    "contribution.more":"Load more",
+    "contribution.failed":"Could not load this page",
+    "detail.title":"Local record details · {count}",
+    "switch.title":"Record usage",
+    "switch.body":"Records plugin installs, opens, uses, uninstalls and associated token counts. Conversation and file contents stay private.",
+    "summary":"{total} on this computer · {sent} sent · {pending} waiting · {rejected} kept locally",
+    "lastUpload":"Last sent {time}",
+    "reasons.footnote":"No action is needed for records kept on this device. Eligible official plugin records are received without points.",
+    "reason.USAGE_BACKFILL_EXPIRED":"Expired; kept on this device",
+    "reason.expiredDays":"Past the {days}-day upload window; kept on this device",
+    "reason.USAGE_BUILTIN_LOCAL_ONLY":"Built-in component; kept on this device",
+    "reason.USAGE_POINTS_EVENT_CONFLICT":"This record was handled before; no repeat upload",
+    "upload.noAction":"{reason}. No action needed",
+    "reason.rejectedUnknown":"The server did not accept this record; kept on this device",
+    "action.install":"Install",
+    "action.open":"Open",
+    "action.use":"Use",
+    "action.uninstall":"Uninstall",
+    "action.compute":"Compute",
+    "reason.USAGE_POINTS_HANA_REF_UNRESOLVED":"This plugin isn't in the HanaMesh catalog, so the server didn't accept it (no points)",
+    "reason.USAGE_POINTS_HANA_ID_VERSION_UNSUPPORTED":"The server couldn't recognize this plugin's catalog ID and didn't accept it",
+    "reason.LEGACY_NONCE_UNSUPPORTED":"This older record can't be re-sent in the current upload format. It's kept on this device; use the plugin again to create a new record",
+    "reason.USAGE_EVENT_HOST_REJECTED":"The server didn't accept this record",
+    "reason.USAGE_CLOCK_SKEW":"Outside the allowed upload time range; kept on this device",
+    "reason.USAGE_EVENT_CONFLICT":"Already recorded by the server; no repeat upload",
+    "reason.USAGE_NONCE_REUSED":"Conflicts with a record already on the server",
+    "reason.USAGE_COMPUTE_USE_UNAVAILABLE":"The plugin use in this turn was not accepted",
+    "reason.USAGE_COMPUTE_OVER_EVENT_CAP":"The token count exceeds the per-record limit",
+    "reason.USAGE_INPUT_INVALID":"The record didn't pass the server's format check",
+    "reason.UPLOAD_UNAVAILABLE":"Can't reach the server right now; it will retry automatically",
+    "reason.USAGE_SETTINGS_HTTP_404":"The server is too old and lacks the upload settings endpoint; it will retry automatically after the server is upgraded",
+    "reason.USAGE_EVENT_HOOK_FAILED":"The server received the batch but failed while processing it, so nothing was saved; it will retry automatically",
+    "reason.USAGE_RATE_LIMITED":"The server is rate limiting; it will retry automatically",
+    "reason.USAGE_IDENTITY_UNAVAILABLE":"The server's identity service is temporarily unavailable; it will retry automatically",
+    "reason.UPLOAD_UNAUTHORIZED":"The server doesn't recognize this device's signature (the device may not be registered yet)",
+    "reason.UPLOAD_RESPONSE_INVALID":"The server's reply had the wrong format; records stay on this device for now",
+    "reason.USAGE_STORAGE_UNAVAILABLE":"The server storage result is unknown, so automatic retries are paused",
+    "reason.UPLOAD_STATE_PERSIST_FAILED":"Couldn't save the upload state on this device",
+    "reason.WITHDRAW_UNAVAILABLE":"The request to delete server records hasn't gone through yet; it will try again",
+    "reason.REASON_UNREADABLE":"The server gave a reason, but its format isn't recognized",
+    "reason.DEVICE_NOT_REGISTERED":"This device is registering with the server (registration starts once data sharing is on); uploads start after that",
+    "reason.CORE_SESSION_UNAVAILABLE":"Can't read the device state from HanaMesh Core right now; it will retry automatically",
+    "reason.INVENTORY_SOURCE_UNAVAILABLE":"DSH's plugin manager isn't available, so the installed plugins can't be read right now",
+    "reason.INVENTORY_SOURCE_UNREADABLE":"Error reading DSH's plugin manager",
+    "reason.INVENTORY_FAILED":"Error reading the plugin list",
+    "reason.uploadHttp":"The server replied HTTP {status} without a readable error code; it will retry automatically",
+    "note.USAGE_POINTS_SCORING_DISABLED":"official plugins earn no points",
+    "note.HOST_NOTE_UNREADABLE":"The server attached a note, but its format isn't recognized",
+    "upload.received":"Sent",
+    "upload.receivedNote":"Sent · {note}",
+    "upload.pending":"Waiting to upload",
+    "upload.pendingReason":"Waiting to upload ({reason})",
+    "records.unavailable":"Couldn't read usage records (USAGE_PANEL_UNAVAILABLE). Click Refresh to try again; refreshing never collects or uploads anything.",
+    "common.loading":"Loading…",
+    "consent.noCore":"HanaMesh Core not found: nothing is recorded. Make sure the HanaMesh Core plugin is installed and enabled.",
+    "empty.offTitle":"Usage recording is off",
+    "empty.offBody":"Nothing is recorded and no points are earned while it is off.",
+    "status.label":"Filter by status",
+    "status.all":"All",
+    "status.pending":"Waiting",
+    "status.sent":"Sent",
+    "status.rejected":"Kept locally",
+    "empty.noneTitle":"No records yet",
+    "empty.noMatchTitle":"No records match the filters",
+    "empty.noneBody":"Install a plugin and use it once in a session. It will show up here.",
+    "table.label":"Usage records on this device",
+    "table.time":"Time",
+    "table.plugin":"Plugin",
+    "table.action":"Action",
+    "table.tokens":"Tokens",
+    "table.tokensUnavailable":"Token count unavailable",
+    "table.status":"Status",
+    "page.label":"HanaMesh usage",
+    "nav.label":"Usage",
+  },
+};
+const LOCALE_NS='hanamesh.usage';
+let locale:UsageLocale|null=null;
+const localeListeners=new Set<()=>void>();
+const notifyLocale=()=>{for(const fn of [...localeListeners])fn();};
+/** Same rule as Market: without the DSH locale service, the zh dictionary. */
+export function t(key:string,params?:Record<string,unknown>):string {
+  if(locale)return locale.bind(LOCALE_NS)(key,params);
+  const template=usageMessages.zh[key]??key;
+  return params?template.replace(/\{(\w+)\}/g,(match,name:string)=>name in params?String(params[name]):match):template;
+}
+const language=():string=>locale?.getSnapshot().active??'zh';
+function useLocale():void {
+  const [,set]=useState(0);
+  useEffect(()=>{const bump=()=>set(n=>n+1);localeListeners.add(bump);return ()=>{localeListeners.delete(bump);};},[]);
+}
 
 function object(value:unknown):value is Record<string,unknown> {
   return value!==null&&typeof value==='object'&&!Array.isArray(value);
@@ -42,30 +250,14 @@ interface HealthSnapshot {
   consent:'granted'|'withheld'|'unknown';core:'present'|'absent'|'incompatible';deviceId:string|null;
   outbox:{state:'idle'|'uploading'|'backoff'|'offline'|'stopped'|'unconfirmed';pending:number;sent:number;duplicate:number;rejected:number;lastUploadAt:string|null;nextAttemptAt:string|null;lastError:string|null};
   withdrawal:WithdrawalSnapshot|null;
-  inventory:{available:boolean;source:'plugin-manager'|'none';lastScanAt:string|null;lastError:string|null;failureKind:string|null;unreadable:number;detail:{package:string;serviceKey:string;methods:string[]}|null};
+  inventory:{available:boolean;source:'plugin-manager'|'none';lastScanAt:string|null;lastError:string|null;failureKind:string|null;skipped:{name:string|null;reason:string}[];detail:{package:string;serviceKey:string;methods:string[]}|null};
   filtered:{commands:number;pages:number};
 }
-export interface ResendEventsResult {
-  readonly state:'processed'|'withheld'|'rejected';
-  readonly code:null|'RESEND_INPUT_INVALID'|'RESEND_EVENT_UNAVAILABLE'|'CORE_UNAVAILABLE'|'USAGE_UNAVAILABLE'|'UPLOAD_STATE_PERSIST_FAILED'|'RESEND_FAILED';
-  readonly events:readonly {eventId:string;delivery:'pending'|'confirmed'|'rejected'|'unconfirmed';code:string|null}[];
-  readonly health:HealthSnapshot|null;
-}
-interface ResendPanelSnapshot {
-  deviceId:string|null;consent:HealthSnapshot['consent'];withdrawal:WithdrawalSnapshot|null;
-  events:{eventId:string;deviceId:string;signature:'success'|'failure'|'unknown';upload:'pending'|'sent'|'duplicate'|'rejected';code:string|null}[];
-}
-const resendCodes=['RESEND_INPUT_INVALID','RESEND_EVENT_UNAVAILABLE','CORE_UNAVAILABLE','USAGE_UNAVAILABLE','UPLOAD_STATE_PERSIST_FAILED','RESEND_FAILED'] as const;
 // Existing local diagnostics and the formal C-USAGE public error codes only.
-const deliveryCodes=new Set<string>([...resendCodes,'LEGACY_NONCE_UNSUPPORTED','UPLOAD_ATTEMPT_UNCONFIRMED','UPLOAD_EVENT_INVALID','UPLOAD_UNAVAILABLE','UPLOAD_UNAUTHORIZED','UPLOAD_RESPONSE_INVALID','UPLOAD_BATCH_TOO_LARGE','WITHDRAW_UNAVAILABLE','WITHDRAW_RESPONSE_INVALID',
+const deliveryCodes=new Set<string>(['CORE_UNAVAILABLE','USAGE_UNAVAILABLE','UPLOAD_STATE_PERSIST_FAILED','LEGACY_NONCE_UNSUPPORTED','UPLOAD_ATTEMPT_UNCONFIRMED','UPLOAD_EVENT_INVALID','UPLOAD_UNAVAILABLE','UPLOAD_UNAUTHORIZED','UPLOAD_RESPONSE_INVALID','UPLOAD_BATCH_TOO_LARGE','WITHDRAW_UNAVAILABLE','WITHDRAW_RESPONSE_INVALID',
   'USAGE_INPUT_INVALID','USAGE_CONFIG_INVALID','USAGE_IDENTITY_REQUIRED','USAGE_AUTH_REQUIRED','USAGE_FORBIDDEN','USAGE_IDENTITY_UNAVAILABLE','USAGE_NOT_FOUND','USAGE_EVENT_CONFLICT','USAGE_STORAGE_UNAVAILABLE','USAGE_SCHEMA_MISSING','USAGE_ROLE_UNSAFE','USAGE_ORIGIN_REJECTED','USAGE_MEDIA_TYPE_REJECTED','USAGE_RATE_LIMITED','USAGE_NONCE_REUSED','USAGE_SIGNATURE_INVALID','USAGE_DEVICE_MISMATCH','USAGE_CLOCK_SKEW','USAGE_DEVICE_REVOKED','USAGE_EVENT_HOOK_FAILED']);
-const eventIdPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-class ResendError extends Error {
-  constructor(readonly code:string){super(code);}
-}
 // Server codes and per-item host reasons are open-ended tokens (C-USAGE: "expect new values"); shape, not membership.
 const codeToken=/^[A-Z][A-Z0-9_]{0,79}(?::[A-Z][A-Z0-9_]{0,79})?$/;
-const hostRejection=(code:string|null)=>code==='USAGE_EVENT_HOST_REJECTED'||(code?.startsWith('USAGE_EVENT_HOST_REJECTED:')??false);
 const deliveryCode=(value:unknown):value is string|null=>value===null||(typeof value==='string'&&(deliveryCodes.has(value)||codeToken.test(value)));
 function withdrawalSnapshot(value:unknown):value is WithdrawalSnapshot|null {
   return value===null||(object(value)&&typeof value.requestedAt==='string'&&typeof value.deviceId==='string'
@@ -73,314 +265,201 @@ function withdrawalSnapshot(value:unknown):value is WithdrawalSnapshot|null {
     &&Number.isSafeInteger(value.attempts)&&Number(value.attempts)>=0
     &&(value.deletedEvents===null||(Number.isSafeInteger(value.deletedEvents)&&Number(value.deletedEvents)>=0))&&deliveryCode(value.lastError));
 }
-async function resendJson(response:Response):Promise<unknown> {
-  if(response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')throw new ResendError('USAGE_RESEND_INVALID_RESPONSE');
-  try{return await response.json();}catch{throw new ResendError('USAGE_RESEND_INVALID_RESPONSE');}
-}
-
-/** One explicit user intent, through the normal authenticated carrier. */
-export async function fetchUsageResend(input:{eventIds:string[]},signal:AbortSignal):Promise<ResendEventsResult> {
-  try {
-    if(!object(input)||Object.keys(input).join('|')!=='eventIds'||!Array.isArray(input.eventIds)||input.eventIds.length===0
-      ||!input.eventIds.every(id=>typeof id==='string'&&eventIdPattern.test(id))||new Set(input.eventIds).size!==input.eventIds.length)throw new ResendError('RESEND_INPUT_INVALID');
-    const response=await usageFetch('api/hanamesh/usage/events/resend',{
-      method:'POST',credentials:'same-origin',cache:'no-store',signal,
-      headers:{'content-type':'application/json'},body:JSON.stringify({eventIds:input.eventIds}),
-    });
-    const reply=await resendJson(response);
-    if(!response.ok){
-      if(object(reply)&&object(reply.error)&&['RESEND_INPUT_INVALID','USAGE_UNAVAILABLE'].includes(reply.error.code as string))throw new ResendError(reply.error.code as string);
-      throw new ResendError('USAGE_RESEND_UNAVAILABLE');
-    }
-    if(!object(reply)||Object.keys(reply).sort().join('|')!=='code|events|health|state'||!['processed','withheld','rejected'].includes(reply.state as string)
-      ||!(reply.code===null||resendCodes.includes(reply.code as typeof resendCodes[number]))||!Array.isArray(reply.events)
-      ||!reply.events.every(event=>object(event)&&Object.keys(event).sort().join('|')==='code|delivery|eventId'
-        &&typeof event.eventId==='string'&&input.eventIds.includes(event.eventId)&&['pending','confirmed','rejected','unconfirmed'].includes(event.delivery as string)&&deliveryCode(event.code))
-      ||new Set(reply.events.map(event=>event.eventId)).size!==reply.events.length
-      ||!(reply.health===null||(object(reply.health)&&['granted','withheld','unknown'].includes(reply.health.consent as string)
-        &&(reply.health.deviceId===null||typeof reply.health.deviceId==='string')&&withdrawalSnapshot(reply.health.withdrawal)
-        &&object(reply.health.outbox)&&['idle','uploading','backoff','offline','stopped','unconfirmed'].includes(reply.health.outbox.state as string)
-        &&deliveryCode(reply.health.outbox.lastError))))throw new ResendError('USAGE_RESEND_INVALID_RESPONSE');
-    return reply as unknown as ResendEventsResult;
-  } catch(error){
-    if(error instanceof ResendError)throw error;
-    throw new ResendError('USAGE_RESEND_UNAVAILABLE');
-  }
-}
-
-/** Read only the normal panel projection; never request raw events or signatures. */
-async function fetchResendPanel(signal:AbortSignal):Promise<ResendPanelSnapshot> {
-  try {
-    const response=await usageFetch('api/hanamesh/usage/panel',{method:'GET',credentials:'same-origin',cache:'no-store',signal});
-    if(!response.ok)throw new ResendError('USAGE_PANEL_UNAVAILABLE');
-    const value=await resendJson(response);
-    if(!object(value)||!object(value.subject)||(value.subject.deviceId!==null&&typeof value.subject.deviceId!=='string')
-      ||!['granted','withheld','unknown'].includes(value.consent as string)||!withdrawalSnapshot(value.withdrawal)||!Array.isArray(value.events)
-      ||!value.events.every(event=>object(event)&&typeof event.eventId==='string'&&eventIdPattern.test(event.eventId)&&typeof event.deviceId==='string'
-        &&object(event.signature)&&['success','failure','unknown'].includes(event.signature.state as string)
-        &&object(event.upload)&&['pending','sent','duplicate','rejected'].includes(event.upload.state as string)&&deliveryCode(event.upload.code)))throw new ResendError('USAGE_PANEL_UNAVAILABLE');
-    return {deviceId:value.subject.deviceId as string|null,consent:value.consent as HealthSnapshot['consent'],withdrawal:value.withdrawal,
-      events:value.events.map(event=>({eventId:event.eventId,deviceId:event.deviceId,signature:event.signature.state,upload:event.upload.state,code:event.upload.code}))};
-  }catch{throw new ResendError('USAGE_PANEL_UNAVAILABLE');}
-}
-
-/** Normal Settings controls. Reading this component grants no resend intent. */
-export function UsageResendPanel({revision=0}:{revision?:number}) {
-  const [panel,setPanel]=useState<ResendPanelSnapshot|null>(null);
-  const [selected,setSelected]=useState<string[]>([]);
-  const [busy,setBusy]=useState(false);
-  const [loading,setLoading]=useState(true);
-  const [result,setResult]=useState<ResendEventsResult|null>(null);
-  const [error,setError]=useState<string|null>(null);
-  const mounted=useRef(false);
-  const request=useRef<AbortController|null>(null);
-  useEffect(()=>{
-    mounted.current=true;
-    return ()=>{mounted.current=false;request.current?.abort();};
-  },[]);
-  useEffect(()=>{
-    const controller=new AbortController();
-    setLoading(true);setSelected([]);setError(null);
-    void fetchResendPanel(controller.signal).then(value=>{
-      if(!controller.signal.aborted){setPanel(value);setResult(null);}
-    },()=>{
-      if(!controller.signal.aborted){setPanel(null);setError('USAGE_PANEL_UNAVAILABLE');}
-    }).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
-    return ()=>controller.abort();
-  },[revision]);
-  const health=result?.health;
-  const consent=result===null?panel?.consent:health?.consent;
-  const withdrawal=result===null?panel?.withdrawal:health?.withdrawal;
-  const deviceId=result===null?panel?.deviceId:health?.deviceId;
-  const candidates=(panel?.events??[]).filter(event=>event.deviceId===deviceId&&(event.upload==='pending'||(event.upload==='rejected'&&hostRejection(event.code)))
-    &&!result?.events.some(item=>item.eventId===event.eventId&&['confirmed','rejected'].includes(item.delivery)));
-  const blocked=loading||busy||panel===null||consent!=='granted'||withdrawal!==null;
-  function execute(){
-    if(request.current!==null||!mounted.current||blocked)return;
-    const eventIds=selected.filter(id=>candidates.some(event=>event.eventId===id));
-    if(eventIds.length===0)return;
-    const controller=new AbortController();request.current=controller;setBusy(true);setError(null);
-    void fetchUsageResend({eventIds},controller.signal).then(reply=>{
-      if(mounted.current&&!controller.signal.aborted){setResult(reply);setSelected([]);}
-    },reason=>{
-      if(mounted.current&&!controller.signal.aborted)setError(reason instanceof ResendError?reason.code:'USAGE_RESEND_UNAVAILABLE');
-    }).finally(()=>{
-      if(request.current===controller)request.current=null;
-      if(mounted.current&&!controller.signal.aborted)setBusy(false);
-    });
-  }
-  return h('section',{'aria-label':'Usage 重发原记录'},
-    h('h3',null,'重发本设备原记录'),
-    h('p',null,'仅在明确选择后尝试一次。未确认记录不会自动重发。'),
-    loading?h('p',{role:'status'},'读取中…'):null,
-    ...candidates.map(event=>h('label',{key:event.eventId,style:{display:'block'}},
-      h('input',{type:'checkbox',value:event.eventId,checked:selected.includes(event.eventId),disabled:blocked,onChange:(change:import('react').ChangeEvent<HTMLInputElement>)=>{
-        if(request.current!==null||blocked)return;
-        const checked=change.currentTarget.checked;
-        setSelected(ids=>checked?Array.from(new Set([...ids,event.eventId])):ids.filter(id=>id!==event.eventId));
-      }}),event.eventId,' · ',result?.events.find(item=>item.eventId===event.eventId)?.delivery??event.upload,' · ',event.code??'null')),
-    h('button',{type:'button',disabled:blocked||selected.length===0,onClick:execute},'重发所选记录'),
-    busy?h('p',{role:'status'},'重发处理中…'):null,
-    h('p',null,'同意：',consent??'unknown','；撤回：',withdrawal===undefined?'unknown':withdrawal===null?'null':JSON.stringify(withdrawal)),
-    error===null?null:h('p',{role:'alert'},error),
-    result===null?null:h('pre',{'aria-label':'实际重发结果'},JSON.stringify({state:result.state,code:result.code,events:result.events,health:result.health===null?null:{outbox:{state:result.health.outbox.state,lastError:result.health.outbox.lastError},withdrawal:result.health.withdrawal}},null,2)),
-  );
-}
-
-/** Same authenticated Fetch registry for Web and the Desktop carrier. No write API. */
-export async function fetchUsagePanel(signal:AbortSignal):Promise<string> {
-  const carrier=window.__DSH_TRANSPORT__;
-  const init:RequestInit={method:'GET',credentials:'same-origin',cache:'no-store',signal};
-  const response=carrier?.fetch
-    ? await carrier.fetch('api/hanamesh/usage/panel/view',init)
-    : await globalThis.fetch('api/hanamesh/usage/panel/view',init);
-  if(!response.ok||!response.headers.get('content-type')?.startsWith('text/html'))throw new Error('USAGE_PANEL_UNAVAILABLE');
-  return await response.text();
+async function readJson(response:Response):Promise<unknown> {
+  if(response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')throw new Error('USAGE_INVALID_RESPONSE');
+  return await response.json();
 }
 
 /** One record as the person sees it: what, when, and whether the server has it (with the server's reason). */
-export interface UsageRecordRow {eventId:string;hanaRef:string;action:'install'|'open'|'use'|'uninstall';occurredAt:string;upload:'pending'|'sent'|'duplicate'|'rejected';code:string|null}
+export interface UsageRecordRow {eventId:string;hanaRef:string;action:'install'|'open'|'use'|'uninstall'|'compute';tokens?:number|null;occurredAt:string;upload:'pending'|'sent'|'duplicate'|'rejected';code:string|null}
 export interface UsageRecordsSnapshot {
   deviceId:string|null;consent:HealthSnapshot['consent'];core:HealthSnapshot['core'];total:number;
-  outbox:{state:HealthSnapshot['outbox']['state'];pending:number;sent:number;duplicate:number;rejected:number;lastUploadAt:string|null;nextAttemptAt:string|null;lastError:string|null};
-  withdrawal:WithdrawalSnapshot|null;rows:UsageRecordRow[];
-  inventory:{lastError:string|null;failureKind:string|null;unreadable:number}|null;filtered:{commands:number;pages:number}|null;
+  outbox:{state:HealthSnapshot['outbox']['state'];pending:number;sent:number;duplicate:number;rejected:number;lastUploadAt:string|null;nextAttemptAt:string|null;lastError:string|null;backfillWindowDays:number|null};
+  rows:UsageRecordRow[];
 }
-const actionText:Record<UsageRecordRow['action'],string>={install:'安装',open:'打开',use:'使用',uninstall:'卸载'};
-/** Plain-language reasons. Unknown tokens are shown as-is rather than hidden. */
-const reasonText:Record<string,string>={
-  USAGE_POINTS_HANA_REF_UNRESOLVED:'该插件不在 HanaMesh 目录里，服务端没有接收（不计积分）',
-  USAGE_POINTS_HANA_ID_VERSION_UNSUPPORTED:'服务端无法识别该插件的目录编号，没有接收',
-  LEGACY_NONCE_UNSUPPORTED:'旧版记录无法按当前上传格式重传；已保留本机，请再次使用插件产生新记录',
-  USAGE_EVENT_HOST_REJECTED:'服务端没有接收这条记录',
-  USAGE_CLOCK_SKEW:'本机时间与服务端相差太大，服务端没有接收',
-  USAGE_EVENT_CONFLICT:'与服务端已有的同一条记录内容不一致',
-  USAGE_NONCE_REUSED:'与服务端已有记录冲突',
-  USAGE_INPUT_INVALID:'记录格式没有通过服务端校验',
-  UPLOAD_UNAVAILABLE:'服务端暂时连不上，稍后会自动再传',
-  USAGE_SETTINGS_HTTP_404:'后端版本过旧，缺上报设置接口；升级后端后自动重试',
-  USAGE_EVENT_HOOK_FAILED:'服务端收到了，但处理这批记录时出错，整批没有写入；稍后会自动再传',
-  USAGE_RATE_LIMITED:'服务端限流，稍后会自动再传',
-  USAGE_IDENTITY_UNAVAILABLE:'服务端身份服务暂时不可用，稍后会自动再传',
-  UPLOAD_UNAUTHORIZED:'服务端不认这台设备的签名（设备可能还没注册）',
-  UPLOAD_RESPONSE_INVALID:'服务端的回复格式不对，记录先留在本机',
-  USAGE_STORAGE_UNAVAILABLE:'服务端存储结果未知，暂停自动重传；可在下方「诊断」里手动重发',
-  UPLOAD_STATE_PERSIST_FAILED:'本机保存上报状态失败',
-  WITHDRAW_UNAVAILABLE:'删除服务端记录的请求暂时没有送达，会再试',
-  REASON_UNREADABLE:'服务端给了原因，但格式无法识别',
-  DEVICE_NOT_REGISTERED:'设备正在向服务端注册（打开数据授权后才注册），注册后自动上报',
-  CORE_SESSION_UNAVAILABLE:'暂时读不到 HanaMesh Core 的设备状态，稍后自动重试',
-  INVENTORY_SOURCE_UNAVAILABLE:'DSH 的插件管理服务不在，暂时读不到你装了哪些插件',
-  INVENTORY_SOURCE_UNREADABLE:'读取 DSH 插件管理服务出错',
-  INVENTORY_FAILED:'读取插件清单出错',
-};
-export const usageReason=(code:string|null):string=>{if(code===null)return '';const http=/^UPLOAD_HTTP_(\d{3})$/.exec(code);if(http)return `服务端回了 HTTP ${http[1]}，没有可读的错误码；稍后会自动再传`;const own=code.includes(':')?code.slice(code.indexOf(':')+1):code;return reasonText[own]??reasonText[code]??own;};
-const hostNoteText:Record<string,string>={USAGE_POINTS_SCORING_DISABLED:'官方插件 · 不计积分',HOST_NOTE_UNREADABLE:'服务端附了说明，但格式无法识别'};
-function uploadText(row:UsageRecordRow,note?:string):string {
-  if(row.upload==='sent'||row.upload==='duplicate')return note?`服务端已收到 · ${hostNoteText[note]??note}`:'服务端已收到';
-  if(row.upload==='rejected')return `未被接收：${usageReason(row.code)}${hostRejection(row.code)?'（条件满足后可在「诊断」里重发）':''}`;
-  return row.code?`等待上报（${usageReason(row.code)}）`:'等待上报';
-}
-function outboxText(snapshot:UsageRecordsSnapshot):string {
-  const o=snapshot.outbox;
-  if(o.state==='offline')return '没有配置服务端：记录只保存在本机，不会上报。';
-  if(o.state==='unconfirmed')return '上一次上报结果未知，已暂停自动重传。';
-  const counts=`服务端已收到 ${o.sent+o.duplicate} 条，等待上报 ${o.pending} 条，未被接收 ${o.rejected} 条。`;
-  return o.lastError?`${counts}最近一次：${usageReason(o.lastError)}`:counts;
-}
-function withdrawalText(w:WithdrawalSnapshot):string {
-  if(w.state==='sent')return `已撤回同意，服务端已删除本设备的原始记录 ${w.deletedEvents??0} 条。`;
-  if(w.state==='offline')return '已撤回同意，本机记录已删除；没有配置服务端，无需删除服务端记录。';
-  if(w.state==='unconfirmed')return '已撤回同意；服务端删除结果未知，会再确认。';
-  return `已撤回同意，本机记录已删除；正在请求服务端删除原始记录（已尝试 ${w.attempts} 次）${w.lastError?`：${usageReason(w.lastError)}`:''}。`;
+/** Action and server reason texts live in usageMessages. Unknown tokens are shown as-is rather than hidden. */
+const known=(prefix:string,code:string):string|null=>Object.hasOwn(usageMessages.zh,`${prefix}.${code}`)?t(`${prefix}.${code}`):null;
+const actionLabel=(action:UsageRecordRow['action']):string=>t(`action.${action}`);
+export const usageReason=(code:string|null):string=>{if(code===null)return '';const http=/^UPLOAD_HTTP_(\d{3})$/.exec(code);if(http)return t('reason.uploadHttp',{status:http[1]});const own=code.includes(':')?code.slice(code.indexOf(':')+1):code;return known('reason',own)??known('reason',code)??own;};
+export function uploadText(row:UsageRecordRow,note?:string,backfillWindowDays:number|null=null):string {
+  if(row.upload==='sent'||row.upload==='duplicate')return note?t('upload.receivedNote',{note:known('note',note)??note}):t('upload.received');
+  if(row.upload==='rejected'){
+    const code=row.code;
+    const reason=code==='USAGE_BACKFILL_EXPIRED'&&backfillWindowDays!==null
+      ?t('reason.expiredDays',{days:backfillWindowDays})
+      :code===null?t('reason.rejectedUnknown')
+        :known('reason',code.split(':').at(-1)!)??known('reason',code)??t('reason.rejectedUnknown');
+    return t('upload.noAction',{reason});
+  }
+  return row.code?t('upload.pendingReason',{reason:usageReason(row.code)}):t('upload.pending');
 }
 async function fetchUsageRecords(signal:AbortSignal):Promise<UsageRecordsSnapshot> {
   const response=await usageFetch('api/hanamesh/usage/panel',{method:'GET',credentials:'same-origin',cache:'no-store',signal});
   if(!response.ok)throw new Error('USAGE_PANEL_UNAVAILABLE');
-  const value=await resendJson(response).catch(()=>{throw new Error('USAGE_PANEL_UNAVAILABLE');});
-  const actions=['install','open','use','uninstall'];
+  const value=await readJson(response).catch(()=>{throw new Error('USAGE_PANEL_UNAVAILABLE');});
+  const actions=['install','open','use','uninstall','compute'];
   if(!object(value)||!object(value.subject)||!object(value.outbox)||!['granted','withheld','unknown'].includes(value.consent as string)||!withdrawalSnapshot(value.withdrawal)
     ||!Array.isArray(value.events)||!value.events.every(event=>object(event)&&typeof event.eventId==='string'&&typeof event.hanaRef==='string'
-      &&actions.includes(event.action as string)&&typeof event.occurredAt==='string'&&object(event.upload)
+      &&actions.includes(event.action as string)
+      &&(event.tokens==null||typeof event.tokens==='number'&&Number.isSafeInteger(event.tokens)&&event.tokens>=0)
+      &&typeof event.occurredAt==='string'&&object(event.upload)
       &&['pending','sent','duplicate','rejected'].includes(event.upload.state as string)&&deliveryCode(event.upload.code)))throw new Error('USAGE_PANEL_UNAVAILABLE');
   const o=value.outbox;
   return {deviceId:(value.subject.deviceId as string|null)??null,consent:value.consent as HealthSnapshot['consent'],core:value.core as HealthSnapshot['core'],total:Number(value.total)||0,
     outbox:{state:o.state as HealthSnapshot['outbox']['state'],pending:Number(o.pending)||0,sent:Number(o.sent)||0,duplicate:Number(o.duplicate)||0,rejected:Number(o.rejected)||0,
-      lastUploadAt:typeof o.lastUploadAt==='string'?o.lastUploadAt:null,nextAttemptAt:typeof o.nextAttemptAt==='string'?o.nextAttemptAt:null,lastError:typeof o.lastError==='string'?o.lastError:null},
-    withdrawal:value.withdrawal,
-    inventory:object(value.inventory)?{lastError:typeof value.inventory.lastError==='string'?value.inventory.lastError:null,failureKind:typeof value.inventory.failureKind==='string'?value.inventory.failureKind:null,unreadable:Number(value.inventory.unreadable)||0}:null,
-    filtered:object(value.filtered)?{commands:Number(value.filtered.commands)||0,pages:Number(value.filtered.pages)||0}:null,
-    rows:value.events.map(event=>({eventId:event.eventId as string,hanaRef:event.hanaRef as string,action:event.action as UsageRecordRow['action'],occurredAt:event.occurredAt as string,
+      lastUploadAt:typeof o.lastUploadAt==='string'?o.lastUploadAt:null,nextAttemptAt:typeof o.nextAttemptAt==='string'?o.nextAttemptAt:null,lastError:typeof o.lastError==='string'&&deliveryCode(o.lastError)?o.lastError:null,
+      backfillWindowDays:object(o.settings)&&typeof o.settings.backfillWindowDays==='number'&&Number.isSafeInteger(o.settings.backfillWindowDays)&&o.settings.backfillWindowDays>=0?o.settings.backfillWindowDays:null},
+    rows:value.events.map(event=>({eventId:event.eventId as string,hanaRef:event.hanaRef as string,action:event.action as UsageRecordRow['action'],tokens:typeof event.tokens==='number'?event.tokens:null,occurredAt:event.occurredAt as string,
       upload:(event.upload as {state:UsageRecordRow['upload']}).state,code:(event.upload as {code:string|null}).code}))
       .sort((a,b)=>b.occurredAt.localeCompare(a.occurredAt))};
+}
+async function fetchContributionPage(cursor:string|null,signal:AbortSignal):Promise<ContributionPage|null> {
+  const query=cursor===null?'':'?'+new URLSearchParams({cursor});
+  const response=await usageFetch('api/hanamesh/usage/panel/contributions'+query,{method:'GET',credentials:'same-origin',cache:'no-store',signal});
+  if(!response.ok)throw new Error('CONTRIBUTIONS_UNAVAILABLE');
+  const value=await readJson(response);
+  if(value===null)return null;
+  const count=(input:unknown)=>typeof input==='number'&&Number.isSafeInteger(input)&&input>=0;
+  if(!object(value)||(value.scope!=='account'&&value.scope!=='device')||
+    !(value.next===null||typeof value.next==='string'&&value.next.length>0&&value.next!==cursor)||
+    !Array.isArray(value.rows)||!value.rows.every(row=>object(row)&&typeof row.hanaRef==='string'&&count(row.devices)&&
+      object(row.actions)&&[row.actions.install,row.actions.open,row.actions.use,row.actions.uninstall].every(count)))
+    throw new Error('USAGE_INVALID_RESPONSE');
+  return {scope:value.scope,rows:value.rows,next:value.next};
+}
+export function uploadStatus(outbox:Pick<UsageRecordsSnapshot['outbox'],'state'|'lastError'|'lastUploadAt'>):string {
+  if(['backoff','offline','stopped','unconfirmed'].includes(outbox.state)){
+    return t('upload.paused')+' · '+(usageReason(outbox.lastError)||t('upload.pauseUnknown'));
+  }
+  const label=t(outbox.state==='uploading'?'upload.running':'upload.healthy');
+  return outbox.lastUploadAt?label+' · '+t('lastUpload',{time:clockTime(outbox.lastUploadAt)}):label;
+}
+function ContributionTable({revision}:{revision:number}) {
+  const [page,setPage]=useState<ContributionPage|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [failed,setFailed]=useState(false);
+  const current=useRef<AbortController|null>(null);
+  const read=(cursor:string|null)=>{
+    current.current?.abort();
+    const controller=new AbortController();current.current=controller;
+    setBusy(true);setFailed(false);
+    void fetchContributionPage(cursor,controller.signal).then(value=>{
+      if(controller.signal.aborted)return;
+      if(cursor!==null){
+        if(value===null||page===null||value.scope!==page.scope){setFailed(true);return;}
+        const known=new Set(page.rows.map(row=>row.hanaRef));
+        setPage({...value,rows:[...page.rows,...value.rows.filter(row=>!known.has(row.hanaRef))]});
+      }else setPage(value);
+    },()=>{if(!controller.signal.aborted)setFailed(true);})
+      .finally(()=>{if(!controller.signal.aborted)setBusy(false);});
+  };
+  useEffect(()=>{setPage(null);read(null);return()=>current.current?.abort();},[revision]);
+  return h('section',{className:'hm-usage-card','aria-busy':busy},
+    h('h2',null,t('contribution.title')),
+    page===null
+      ?h('p',null,busy?t('common.loading'):'—')
+      :h('p',null,t(`contribution.${page.scope}`)),
+    page&&page.rows.length===0?h('p',null,t('contribution.empty')):null,
+    page&&page.rows.length>0?h('div',{className:'hm-usage-table'},h('table',{'aria-label':t('contribution.title')},
+      h('thead',null,h('tr',null,...['table.plugin','action.install','action.open','action.use','action.uninstall','contribution.devices'].map(key=>h('th',{key,scope:'col'},t(key))))),
+      h('tbody',null,...page.rows.map(row=>h('tr',{key:row.hanaRef},h('th',{scope:'row'},row.hanaRef),
+        ...[row.actions.install,row.actions.open,row.actions.use,row.actions.uninstall,row.devices].map((count,index)=>h('td',{key:index},count.toLocaleString(language())))))))):null,
+    failed?h('p',{role:'status'},t('contribution.failed')):null,
+    page&&page.next!==null?h('button',{type:'button',disabled:busy,onClick:()=>read(page.next)},t('contribution.more')):null);
 }
 interface RemoteView {state:'available'|'unknown'|'offline';total:number|null;code:string|null;notes:Record<string,string>}
 async function fetchRemoteRecords(signal:AbortSignal):Promise<RemoteView> {
   const response=await usageFetch('api/hanamesh/usage/panel/remote',{method:'GET',credentials:'same-origin',cache:'no-store',signal});
   if(!response.ok)throw new Error('REMOTE_UNAVAILABLE');
-  const value=await resendJson(response).catch(()=>{throw new Error('REMOTE_UNAVAILABLE');});
+  const value=await readJson(response).catch(()=>{throw new Error('REMOTE_UNAVAILABLE');});
   if(!object(value)||!['available','unknown','offline'].includes(value.state as string))throw new Error('REMOTE_UNAVAILABLE');
   const notes:Record<string,string>={};
   if(Array.isArray(value.events))for(const event of value.events)if(object(event)&&typeof event.eventId==='string'&&object(event.hostNote)&&typeof event.hostNote.code==='string')notes[event.eventId]=event.hostNote.code;
   return {state:value.state as RemoteView['state'],total:Number.isSafeInteger(value.total)?value.total as number:null,code:typeof value.code==='string'?value.code:null,notes};
 }
-const localTime=(iso:string)=>{const date=new Date(iso);return Number.isNaN(date.getTime())?iso:date.toLocaleString();};
+const localTime=(iso:string)=>{const date=new Date(iso);return Number.isNaN(date.getTime())?iso:date.toLocaleString(language());};
+const clockTime=(iso:string)=>{const date=new Date(iso);return Number.isNaN(date.getTime())?iso:date.toLocaleTimeString(language(),{hour:'2-digit',minute:'2-digit'});};
 
-/** The person's view of their usage records. Reading never collects, uploads or resends anything. */
-/** Filter only the already-read local page. Unknown uploads never become successes. */
-export function visibleUsageRows(rows:readonly UsageRecordRow[],query:string,status:string):UsageRecordRow[] {
-  const needle=query.trim().toLocaleLowerCase();
-  return rows.filter(row=>(status==='all'||row.upload===status)&&(!needle||[row.hanaRef,actionText[row.action],row.eventId].some(value=>value.toLocaleLowerCase().includes(needle))));
+/** Status filter chips of the records table; "sent" covers the server's first receipt and its duplicate receipt. */
+export const usageStatusFilters=['all','sent','pending','rejected'] as const;
+/** Filter only the already-read local page by upload status. Unknown uploads never become successes. */
+export function visibleUsageRows(rows:readonly UsageRecordRow[],status:string):UsageRecordRow[] {
+  return rows.filter(row=>status==='all'||row.upload===status||(status==='sent'&&row.upload==='duplicate'));
 }
-export function UsageRecords({revision=0,onManageConsent}:{revision?:number;onManageConsent?:()=>void}) {
+/** Core's owner contract for HanaMesh page tabs (structural subset; Core owns consent and its review dialog). */
+export interface UsageTabOwner {requestConsent?(state:'granted'|'withheld'):Promise<boolean>}
+/** The person's view of their usage records. Reading never collects, uploads or resends anything. */
+export function UsageRecords({revision=0,requestConsent,onChanged}:{revision?:number;requestConsent?:UsageTabOwner['requestConsent'];onChanged?:()=>void}) {
+  useLocale();
   const [snapshot,setSnapshot]=useState<UsageRecordsSnapshot|null>(null);
   const [error,setError]=useState<string|null>(null);
-  const [remote,setRemote]=useState<RemoteView|null>(null);
-  const [remoteBusy,setRemoteBusy]=useState(false);
-  const [query,setQuery]=useState('');
-  const [status,setStatus]=useState('all');
-  const remoteRequest=useRef<AbortController|null>(null);
-  useEffect(()=>()=>remoteRequest.current?.abort(),[]);
+  const [notes,setNotes]=useState<Record<string,string>>({});
+  const [consentBusy,setConsentBusy]=useState(false);
+  const [status,setStatus]=useState<typeof usageStatusFilters[number]>('all');
   useEffect(()=>{
-    const controller=new AbortController();setError(null);setRemote(null);
+    const controller=new AbortController();setError(null);setNotes({});
     // With consent, also read the server's listing once so stored rows can carry its notes (e.g. official plugin, no points).
-    void fetchUsageRecords(controller.signal).then(value=>{if(!controller.signal.aborted){setSnapshot(value);if(value.consent==='granted'&&value.outbox.state!=='offline')checkRemote();}},()=>{if(!controller.signal.aborted){setSnapshot(null);setError('USAGE_PANEL_UNAVAILABLE');}});
+    void fetchUsageRecords(controller.signal).then(value=>{
+      if(controller.signal.aborted)return;setSnapshot(value);
+      if(value.consent==='granted'&&value.outbox.state!=='offline')void fetchRemoteRecords(controller.signal).then(remote=>{if(!controller.signal.aborted)setNotes(remote.notes);},()=>{});
+    },()=>{if(!controller.signal.aborted){setSnapshot(null);setError('USAGE_PANEL_UNAVAILABLE');}});
     return ()=>controller.abort();
   },[revision]);
-  function checkRemote(){
-    if(remoteRequest.current!==null)return;
-    const controller=new AbortController();remoteRequest.current=controller;setRemoteBusy(true);
-    void fetchRemoteRecords(controller.signal).then(value=>{if(!controller.signal.aborted)setRemote(value);},()=>{if(!controller.signal.aborted)setRemote({state:'unknown',total:null,code:'REMOTE_UNAVAILABLE',notes:{}});})
-      .finally(()=>{if(remoteRequest.current===controller)remoteRequest.current=null;if(!controller.signal.aborted)setRemoteBusy(false);});
-  }
-  if(error!==null)return h('p',{role:'alert','data-hanamesh-usage-records':'unavailable'},'使用记录读取失败（USAGE_PANEL_UNAVAILABLE）。可以点「刷新」再试；刷新不会采集或上报任何东西。');
-  if(snapshot===null)return h('p',{role:'status','data-hanamesh-usage-records':'loading'},'读取中…');
-  const consentLine=snapshot.core!=='present'
-    ?'没有找到 HanaMesh Core：不记录。请确认 HanaMesh Core 插件已安装并启用。'
-    :snapshot.consent==='granted'
-      ?'已同意：记录你安装、打开和使用的插件（只有时间、插件名和动作，不含对话内容）。'
-      :'未同意：不记录任何使用。要开始记录，到「设置 → HanaMesh」打开「数据授权」。';
-  const rows=visibleUsageRows(snapshot.rows,query,status);
-  return h('div',{'data-hanamesh-usage-records':'ready',className:'hm-usage-card'},
-    h('h2',null,'本机使用记录'),
-    h('details',{className:'hm-usage-status-details'},h('summary',null,'记录与上报详情'),
-    h('p',{'data-hanamesh-usage-consent':snapshot.consent},consentLine),
-    h('p',{'data-hanamesh-usage-outbox':snapshot.outbox.state},outboxText(snapshot)),
-    snapshot.outbox.state==='backoff'&&snapshot.outbox.nextAttemptAt!==null
-      ?h('p',{role:'status','data-hanamesh-usage-retry':snapshot.outbox.nextAttemptAt},'下次自动重试：',h('time',{dateTime:snapshot.outbox.nextAttemptAt},localTime(snapshot.outbox.nextAttemptAt))):null,
-    snapshot.withdrawal?h('p',{role:'status','data-hanamesh-usage-withdrawal':snapshot.withdrawal.state},withdrawalText(snapshot.withdrawal)):null,
-    snapshot.inventory?.lastError?h('p',{role:'alert','data-hanamesh-usage-inventory':snapshot.inventory.lastError},`插件清单：${usageReason(snapshot.inventory.lastError)}${snapshot.inventory.failureKind?`（${snapshot.inventory.failureKind}）`:''}；安装/卸载记录暂停，恢复后自动补上。`):null,
-    snapshot.inventory&&snapshot.inventory.unreadable>0?h('p',{'data-hanamesh-usage-unreadable':String(snapshot.inventory.unreadable)},`有 ${snapshot.inventory.unreadable} 个已装插件这次读不到版本信息，暂未记录。`):null,
-    snapshot.filtered&&(snapshot.filtered.commands>0||snapshot.filtered.pages>0)?h('p',{'data-hanamesh-usage-filtered':'true'},`已忽略 ${snapshot.filtered.commands} 次命令、${snapshot.filtered.pages} 次页面打开：它们属于 DSH 自带或不是你装的插件，不记录。`):null,
-    h('p',null,'撤回：到「设置 → HanaMesh」关闭「数据授权」。关闭后不再记录，本机记录立即删除，并请求服务端删除本设备的原始记录。'),
-    h('div',null,
-      h('button',{type:'button',disabled:remoteBusy,onClick:checkRemote},remoteBusy?'查询中…':'查看服务端记录数'),
-      remote===null?null:h('span',{role:'status','data-hanamesh-usage-remote':remote.state},
-        remote.state==='available'?` 服务端有本设备的原始记录 ${remote.total??0} 条。`
-          :remote.state==='offline'?' 没有配置服务端。':` 服务端暂时查不到（${usageReason(remote.code)}），不代表 0 条。`))),
-    snapshot.consent!=='granted'
-      ?h('div',{className:'hm-usage-empty'},h('span',{className:'hm-usage-empty-icon','aria-hidden':true}),h('b',null,'使用记录未开启'),h('p',null,'开启后才记录摘要。登录与设备绑定不会自动授权。撤回时清空本机记录，并单独核对服务端删除结果。'),onManageConsent?h('button',{type:'button',onClick:onManageConsent},'管理数据授权'):null)
-      :h('div',null,
-        h('div',{className:'hm-usage-metrics','aria-label':'本机记录摘要'},
-          ...[['本机记录',snapshot.total],['等待上报',snapshot.outbox.pending],['已接收',snapshot.outbox.sent+snapshot.outbox.duplicate]].map(([label,value])=>h('div',{key:label},h('span',null,label),h('strong',null,value)))),
-        h('div',{className:'hm-usage-toolbar'},
-          h('input',{type:'search','aria-label':'搜索使用记录',placeholder:'搜索插件、动作或记录编号',value:query,onChange:(event:{currentTarget:{value:string}})=>setQuery(event.currentTarget.value)}),
-          h('select',{'aria-label':'上传状态',value:status,onChange:(event:{currentTarget:{value:string}})=>setStatus(event.currentTarget.value)},...([['all','全部状态'],['pending','等待上报'],['sent','已接收'],['duplicate','重复已接收'],['rejected','未被接收']] as const).map(([value,label])=>h('option',{key:value,value},label)))),
-        rows.length===0?h('div',{className:'hm-usage-empty'},h('b',null,snapshot.rows.length===0?'还没有记录':'没有符合筛选条件的记录'),h('p',null,snapshot.rows.length===0?'打开一个插件页面或执行一个插件命令后会出现在这里。':'请调整搜索或状态筛选。'),query||status!=='all'?h('button',{type:'button',onClick:()=>{setQuery('');setStatus('all');}},'清空筛选'):null)
-        :h('div',{className:'hm-usage-table'},h('table',{'aria-label':'本设备使用记录'},
-        h('thead',null,h('tr',null,h('th',null,'时间'),h('th',null,'插件'),h('th',null,'动作'),h('th',null,'状态'))),
-        h('tbody',null,...rows.map(row=>h('tr',{key:row.eventId,'data-hanamesh-usage-row':row.upload},
-          h('td',null,localTime(row.occurredAt)),h('td',null,row.hanaRef),h('td',null,actionText[row.action]),h('td',null,uploadText(row,remote?.notes[row.eventId])))))))),
+  if(error!==null)return h('p',{role:'alert','data-hanamesh-usage-records':'unavailable'},t('records.unavailable'));
+  if(snapshot===null)return h('p',{role:'status','data-hanamesh-usage-records':'loading'},t('common.loading'));
+  const granted=snapshot.consent==='granted';
+  // Core owns consent: the switch asks Core (its own review dialog) and re-reads after a confirmed change.
+  const canSwitch=snapshot.core==='present'&&typeof requestConsent==='function'&&!consentBusy;
+  const toggle=async()=>{
+    if(!canSwitch)return;setConsentBusy(true);
+    try{if(await requestConsent!(granted?'withheld':'granted'))onChanged?.();}finally{setConsentBusy(false);}
+  };
+  const rows=visibleUsageRows(snapshot.rows,status);
+  const o=snapshot.outbox;
+  return h('div',{'data-hanamesh-usage-records':'ready',className:'hm-usage-stack'},
+    h('section',{className:'hm-usage-card'},
+      h('div',{className:'hm-usage-switch'},
+        h('div',null,h('h2',{id:'hm-usage-switch-title'},t('switch.title')),h('p',null,snapshot.core!=='present'?t('consent.noCore'):t('switch.body'))),
+        h('button',{type:'button',role:'switch','aria-checked':granted,'aria-labelledby':'hm-usage-switch-title','data-hanamesh-usage-consent':snapshot.consent,disabled:!canSwitch,onClick:()=>void toggle(),className:'hm-usage-toggle'},h('span',{'aria-hidden':true}))),
+      granted?h('p',{role:'status','data-hanamesh-usage-outbox':o.state},uploadStatus(o)):h('div',null,h('b',null,t('empty.offTitle')),h('p',null,t('empty.offBody'))),
+      granted?h('dl',{className:'hm-usage-metrics'},...[['total',snapshot.total],['received',o.sent+o.duplicate],['pending',o.pending],['rejected',o.rejected]].map(([key,count])=>
+        h('div',{key},h('dt',null,t(`metric.${key}`)),h('dd',null,Number(count).toLocaleString(language())),
+          key==='rejected'?h('details',null,h('summary',null,t('metric.why')),h('p',null,t('reasons.footnote'))):null))):null),
+    granted?h(ContributionTable,{revision}):null,
+    granted?h('details',{className:'hm-usage-card'},
+        h('summary',null,t('detail.title',{count:snapshot.total})),
+        h('div',{role:'group','aria-label':t('status.label'),className:'hm-usage-chips'},...usageStatusFilters.map(value=>h('button',{key:value,type:'button','aria-pressed':status===value,onClick:()=>setStatus(value)},t(`status.${value}`)))),
+        rows.length===0?h('div',{className:'hm-usage-empty'},h('b',null,snapshot.rows.length===0?t('empty.noneTitle'):t('empty.noMatchTitle')),snapshot.rows.length===0?h('p',null,t('empty.noneBody')):null)
+        :h('div',{className:'hm-usage-table'},h('table',{'aria-label':t('table.label'),className:'hm-usage-local'},
+          h('thead',null,h('tr',null,h('th',null,t('table.time')),h('th',null,t('table.plugin')),h('th',null,t('table.action')),h('th',{scope:'col'},t('table.tokens')),h('th',null,t('table.status')))),
+          h('tbody',null,...rows.map(row=>h('tr',{key:row.eventId,'data-hanamesh-usage-row':row.upload},
+            h('td',null,localTime(row.occurredAt)),h('td',null,row.hanaRef),h('td',null,actionLabel(row.action)),
+            h('td',row.action==='compute'&&row.tokens==null?{'aria-label':t('table.tokensUnavailable')}:null,
+              row.tokens==null?'—':row.tokens.toLocaleString(language())),h('td',{className:`hm-usage-status-${row.upload}`},uploadText(row,notes[row.eventId],o.backfillWindowDays)))))))):null,
   );
 }
 
 
-const usageIconAsset='data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMCIgaGVpZ2h0PSIyMCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9ImN1cnJlbnRDb2xvciIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIGNsYXNzPSJsdWNpZGUgbHVjaWRlLWFjdGl2aXR5IiBhcmlhLWhpZGRlbj0idHJ1ZSI+PHBhdGggZD0iTTIyIDEyaC0yLjQ4YTIgMiAwIDAgMC0xLjkzIDEuNDZsLTIuMzUgOC4zNmEuMjUuMjUgMCAwIDEtLjQ4IDBMOS4yNCAyLjE4YS4yNS4yNSAwIDAgMC0uNDggMGwtMi4zNSA4LjM2QTIgMiAwIDAgMSA0LjQ5IDEySDIiPjwvcGF0aD48L3N2Zz4=';
-function UsagePanelIcon({size=20}:{size?:number}){return h('span',{'aria-hidden':true,style:{display:'block',width:size,height:size,background:'currentColor',maskImage:`url(${usageIconAsset})`,maskSize:'contain',maskRepeat:'no-repeat'}});}
 const usagePageStyles=`
-.hm-usage-page{box-sizing:border-box;min-width:0;max-width:1360px;margin:0 auto;padding:36px 38px;color:var(--dsw-alias-label-primary,CanvasText);font:14px/1.55 var(--dsw-font-family,system-ui);height:100%;overflow:auto;background:var(--dsw-alias-bg-base,Canvas)}
-.hm-usage-page *{box-sizing:border-box}.hm-usage-page>header{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:28px}.hm-usage-page h1{font-size:32px;line-height:1.25;letter-spacing:-.025em;margin:0}.hm-usage-page h2{font-size:17px;margin:0 0 18px}.hm-usage-eyebrow{font-size:11px;letter-spacing:.16em;font-weight:700;color:var(--dsw-alias-brand-primary);margin-bottom:10px}
-.hm-usage-breadcrumb{font-size:12px;color:var(--dsw-alias-label-tertiary);margin-bottom:24px}.hm-usage-page p{color:var(--dsw-alias-label-secondary);line-height:1.7}.hm-usage-page button,.hm-usage-page input,.hm-usage-page select{font:inherit;color:inherit;min-height:44px;max-width:100%;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-3);padding:10px 14px}.hm-usage-page button{cursor:pointer}.hm-usage-page button:disabled{opacity:.5;cursor:default}.hm-usage-page :focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:3px}
-.hm-usage-card{padding:22px;border:1px solid var(--dsw-alias-border-l1);border-radius:18px;background:var(--dsw-alias-bg-layer-2);min-width:0}.hm-usage-empty{padding:42px 12px;text-align:center;display:grid;justify-items:center;gap:10px}.hm-usage-empty p{max-width:540px;font-size:12px;margin:0 0 8px}.hm-usage-empty-icon{width:30px;height:30px;display:block;background:var(--dsw-alias-state-business-primary);mask:var(--hm-usage-icon) center/contain no-repeat}
-.hm-usage-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:22px 0}.hm-usage-metrics>div{padding:17px 20px;border:1px solid var(--dsw-alias-border-l1);border-radius:14px;background:var(--dsw-alias-bg-layer-1)}.hm-usage-metrics span{font-size:12px;color:var(--dsw-alias-label-secondary)}.hm-usage-metrics strong{display:block;font:28px/1.5 var(--dsh-font-family-code-default,monospace);margin-top:8px}
-.hm-usage-toolbar{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:20px}.hm-usage-toolbar input{flex:1;min-width:160px}.hm-usage-table{overflow:auto}.hm-usage-page table{border-collapse:collapse;width:100%;font-size:12px}.hm-usage-page th{text-align:left;color:var(--dsw-alias-label-tertiary);font-weight:500;background:var(--dsw-alias-bg-layer-1)}.hm-usage-page th,.hm-usage-page td{padding:15px 12px;border-bottom:1px solid var(--dsw-alias-border-l1);overflow-wrap:anywhere}.hm-usage-page details{border:1px solid var(--dsw-alias-border-l1);border-radius:12px;padding:14px;margin-top:20px}.hm-usage-page summary{cursor:pointer;min-height:28px}.hm-usage-page footer{margin-top:26px;font-size:11px;color:var(--dsw-alias-label-tertiary)}
-@media(max-width:640px){.hm-usage-page{padding:24px 18px}.hm-usage-page h1{font-size:26px}.hm-usage-card{padding:18px}.hm-usage-page>header{align-items:flex-start;flex-wrap:wrap}.hm-usage-metrics{grid-template-columns:1fr}.hm-usage-toolbar>*{width:100%}.hm-usage-page th,.hm-usage-page td{padding:10px 8px}}
-.hm-usage-page{--hm-usage-icon:url("${usageIconAsset}")}`;
+.hm-usage-page{box-sizing:border-box;min-width:0;color:var(--dsw-alias-label-primary,CanvasText);font:14px/1.55 var(--dsw-font-family,system-ui)}
+.hm-usage-page *{box-sizing:border-box}.hm-usage-page h2{font-size:15px;margin:0}.hm-usage-page p{margin:4px 0 0;color:var(--dsw-alias-label-secondary,CanvasText)}.hm-usage-stack{display:flex;flex-direction:column;gap:12px}
+.hm-usage-page button,.hm-usage-page input{font:inherit;color:inherit;max-width:100%;border:1px solid var(--dsw-alias-border-l2,#8993a5);border-radius:10px;background:var(--dsw-alias-bg-layer-2,Canvas);padding:6px 12px}.hm-usage-page button{cursor:pointer}.hm-usage-page button:disabled{opacity:.5;cursor:default}.hm-usage-page :focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#0891b2);outline-offset:2px}
+.hm-usage-card{padding:16px 20px;border:1px solid var(--dsw-alias-border-l1,#8993a5);border-radius:14px;background:var(--dsw-alias-bg-layer-2,Canvas);min-width:0}.hm-usage-switch{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.hm-usage-page .hm-usage-toggle{flex:none;position:relative;width:40px;height:22px;padding:0;border-radius:999px;border:0;background:var(--dsw-alias-border-l2,#8993a5)}.hm-usage-toggle span{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--dsw-alias-bg-base,Canvas);transition:left .15s}.hm-usage-page .hm-usage-toggle[aria-checked=true]{background:var(--dsw-alias-brand-primary,#0891b2)}.hm-usage-toggle[aria-checked=true] span{left:21px}
+.hm-usage-muted{font-size:12px;color:var(--dsw-alias-label-tertiary,CanvasText)}
+.hm-usage-chips{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}.hm-usage-page .hm-usage-chips button{border-radius:999px;padding:3px 12px;font-size:13px;background:transparent}.hm-usage-page .hm-usage-chips button[aria-pressed=true]{border-color:var(--dsw-alias-brand-primary,#0891b2);color:var(--dsw-alias-brand-primary,#0891b2)}
+.hm-usage-table{overflow:auto}.hm-usage-page table{border-collapse:collapse;width:100%;font-size:13px}.hm-usage-page th{text-align:left;color:var(--dsw-alias-label-tertiary,CanvasText);font-weight:500;background:var(--dsw-alias-bg-layer-1,Canvas)}.hm-usage-page th,.hm-usage-page td{padding:10px 12px;border-bottom:1px solid var(--dsw-alias-border-l1,#8993a5);overflow-wrap:anywhere}.hm-usage-status-sent,.hm-usage-status-duplicate{color:var(--dsw-alias-state-success-primary,#16a34a)}
+.hm-usage-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:12px;margin:12px 0 0}.hm-usage-metrics dd{margin:0;font-size:20px;font-weight:600}.hm-usage-page summary{cursor:pointer}.hm-usage-local :is(td,th):is(:nth-child(1),:nth-child(3)){white-space:nowrap}
+.hm-usage-empty{padding:28px 12px;text-align:center;display:grid;justify-items:center;gap:6px}
+@media(max-width:640px){.hm-usage-card{padding:14px}.hm-usage-page table{min-width:620px}.hm-usage-page th,.hm-usage-page td{padding:8px 6px}}`;
 
-/** Settings section and keyed main page share the same authoritative records. */
-export function UsagePanel({onManageConsent}:{onManageConsent?:()=>void}={}) {
+/** The usage tab of Core's HanaMesh page (Core passes its owner props). */
+export function UsagePanel({requestConsent}:UsageTabOwner={}) {
+  useLocale();
   const [revision,setRevision]=useState(0);
-  const [navigationError,setNavigationError]=useState(false);
-  const manage=onManageConsent?()=>{try{onManageConsent();setNavigationError(false);}catch{setNavigationError(true);}}:undefined;
-  return h('section',{'aria-label':'HanaMesh 使用记录',className:'hm-usage-page'},
+  return h('section',{'aria-label':t('page.label'),className:'hm-usage-page',lang:language()},
     h('style',null,usagePageStyles),
-    h('nav',{'aria-label':'位置',className:'hm-usage-breadcrumb'},'HanaMesh 使用记录'),
-    h('header',null,h('div',null,h('div',{className:'hm-usage-eyebrow'},'USAGE / ACTIVITY'),h('h1',null,'记录，由你决定。'),h('p',null,'本机摘要与上传状态。账号绑定、数据授权和模型连接分别管理。')),h('button',{type:'button',onClick:()=>setRevision(value=>value+1)},'刷新')),
-    navigationError?h('p',{role:'alert'},'账号与设备页面暂不可用。请确认 HanaMesh Core 已启用，或在设置 → HanaMesh 管理数据授权。'):null,
-    h(UsageRecords,{revision,...(manage?{onManageConsent:manage}:{})}),
-    h('details',null,h('summary',null,'诊断'),
-      h(UsageResendPanel,{revision})),
-    h('footer',null,'HanaMesh · Let every use bloom.'),
+    h(UsageRecords,{revision,...(typeof requestConsent==='function'?{requestConsent}:{}),onChanged:()=>setRevision(value=>value+1)}),
   );
 }
 
@@ -441,6 +520,12 @@ function presentedPage(component:import('react').ComponentType<any>,source:PageS
 /** Install before awaiting Remote mounting, so concurrent slot registrations are captured. */
 export async function apply(ctx:ClientContext):Promise<void> {
   let closed=false;
+  // Optional: DSH without the locale service keeps the zh dictionary (as Market does). Never awaited, so it never blocks.
+  void ctx.inject(['locale'],scoped=>{
+    const face=scoped.locale;if(!face)return;
+    scoped.effect(()=>face.register(LOCALE_NS,usageMessages));
+    scoped.effect(()=>{locale=face;notifyLocale();const stop=face.subscribe(notifyLocale);return ()=>{stop();if(locale===face){locale=null;notifyLocale();}};});
+  });
   let pagesContext:ClientContext|null=null;
   const stop=ctx.on('internal/get',(caller,name,_error,next)=>{
     const service=next();
@@ -465,12 +550,8 @@ export async function apply(ctx:ClientContext):Promise<void> {
   await ctx.inject(['remote.hanameshUsagePages','slots'],scoped=>{
     pagesContext=scoped;
     scoped.effect(()=>()=>{if(pagesContext===scoped)pagesContext=null;});
-    scoped.slots.inject('settings.section',()=>scoped.slots.register({name:'settings.section',id:'hanamesh-usage',order:80,label:'HanaMesh 使用记录'},UsagePanel));
-    // Optional feature scope: the immediate Usage observer never waits on layout.
-    // Keys are documented public navigation seats, not Session identities.
-    scoped.inject(['layout'],page=>{
-      page.slots.inject('main',()=>page.slots.register({name:'main',key:'hanamesh-usage',order:12,label:'使用记录'},()=>h<{onManageConsent?:()=>void}>(UsagePanel,{onManageConsent:()=>page.layout!.selectPanel('hanamesh-account')})));
-      page.slots.inject('sidebar.panellist',()=>page.slots.register({name:'sidebar.panellist',id:'hanamesh-usage',order:-10,label:'使用记录'},UsagePanelIcon));
-    });
+    // One HanaMesh entry (owner 12-02): the records are the `usage` tab of Core's HanaMesh page, not a sidebar entry of their own.
+    // The label is read when Core lists its tabs, so it follows the DSH language.
+    scoped.slots.inject('hanamesh.tab',()=>scoped.slots.register({name:'hanamesh.tab',id:'usage',order:20,get label(){return t('nav.label');}},UsagePanel));
   });
 }

@@ -1,7 +1,9 @@
 // @ts-check
+import { computeTokensForCap, maxComputeTokensPerEvent } from '../core/compute-event.js';
 import { UsageError, wireEvent } from '../core/index.js';
 
 const EVENT_PATH='/v1/usage/events';
+const COMPUTE_PATH='/v2/usage/events';
 const maxBodyBytes=64*1024;
 
 /**
@@ -79,7 +81,9 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
       const response=await fetchImpl(new URL('/v1/usage/settings',origin),{method:'GET',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(10000)});
       if(!response.ok)throw new UsageError(`USAGE_SETTINGS_HTTP_${response.status}`);
       const value=/** @type {import('./contracts.js').SharedUsageSettings} */(await response.json());
-      if(!value||Object.keys(value).sort().join('|')!=='backfillWindowDays|catalogRefreshMs|countUnconfirmedCalls|uploadIntervalMs|version'||!Number.isSafeInteger(value.version)||value.version<1||!['uploadIntervalMs','catalogRefreshMs'].every(key=>{const n=value[/** @type {'uploadIntervalMs'|'catalogRefreshMs'} */(key)];return Number.isSafeInteger(n)&&n>0&&n<=2147483647;})||!Number.isSafeInteger(value.backfillWindowDays)||value.backfillWindowDays<0||typeof value.countUnconfirmedCalls!=='boolean')throw new UsageError('USAGE_SETTINGS_INVALID');
+      if(!value||Object.keys(value).filter(key=>key!=='computeMaxTokensPerEvent').sort().join('|')!=='backfillWindowDays|catalogRefreshMs|countUnconfirmedCalls|uploadIntervalMs|version'
+        || (Object.hasOwn(value,'computeMaxTokensPerEvent')&&(!Number.isSafeInteger(value.computeMaxTokensPerEvent)
+          || Number(value.computeMaxTokensPerEvent)<1||Number(value.computeMaxTokensPerEvent)>maxComputeTokensPerEvent))||!Number.isSafeInteger(value.version)||value.version<1||!['uploadIntervalMs','catalogRefreshMs'].every(key=>{const n=value[/** @type {'uploadIntervalMs'|'catalogRefreshMs'} */(key)];return Number.isSafeInteger(n)&&n>0&&n<=2147483647;})||!Number.isSafeInteger(value.backfillWindowDays)||value.backfillWindowDays<0||typeof value.countUnconfirmedCalls!=='boolean')throw new UsageError('USAGE_SETTINGS_INVALID');
       sharedSettings=value;settingsOrigin=origin;settingsAt=now();
     }catch(error){sharedSettings=null;settingsOrigin=null;throw error instanceof UsageError?error:new UsageError('USAGE_SETTINGS_UNAVAILABLE');}
   }
@@ -96,24 +100,60 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
     const core=link.get();if(core===null){state='stopped';return /** @type {const} */('stopped');}
     if(core.getConsent()!=='granted'){state='stopped';return /** @type {const} */('withheld');}
     const origin=core.getServerOrigin();if(origin===null){state='offline';return /** @type {const} */('offline');}
-    let batch=store.query({state:'pending',limit:uploadBatchSize}).events.filter(event=>event.signature!==null);
-    if(batch.length===0){
-    {const unavailable=await settingsForRun(origin);if(unavailable)return unavailable;}
-      state='idle';lastError=null;nextAttemptAt=null;return /** @type {const} */('idle');}
+    /** @param {import('../core/index.js').UsageEvent[]} events */
+    const legacyBatch=events=>events.filter(event=>event.upload.state==='pending'&&event.action!=='compute')
+      .slice(0,uploadBatchSize).filter(event=>event.signature!==null);
+    let snapshot=store.getSnapshot().events;
+    let batch=legacyBatch(snapshot);
+    // Reject an invalid local payload before any request, as in the original wire guard.
+    try{batch.forEach(wireEvent);}catch{stop();lastError='UPLOAD_EVENT_INVALID';return /** @type {const} */('stopped');}
     // Core registers the device only after consent; until it reports `registered` the server cannot verify this device,
     // so wait (visible) instead of sending a request that would be refused. A Core session without the field is not gated.
     // getSession is a required C-CORE method (duckCore guarantees it in the host); bare test doubles without it are not gated.
     let registration=null;if(typeof core.getSession==='function'){try{registration=core.getSession().registration;}catch{lastError='CORE_SESSION_UNAVAILABLE';backoff();return /** @type {const} */('backoff');}}
-    if(registration==='unregistered'||registration==='failed'){lastError='DEVICE_NOT_REGISTERED';backoff();return /** @type {const} */('backoff');}
-    let wire;
-    // Admit the entire candidate batch before signing a request or sending any
-    // row. A local-only stub must remain pending with a visible local error.
-    try{wire=batch.map(wireEvent);}catch{stop();lastError='UPLOAD_EVENT_INVALID';return /** @type {const} */('stopped');}
     {const unavailable=await settingsForRun(origin);if(unavailable)return unavailable;}
+    const settings=sharedSettings;
+    if(settings!==null&&typeof core.getDeviceId==='function'){
+      try{await store.expirePending(core.getDeviceId(),settings.backfillWindowDays,now());}
+      catch{return persistenceFailure([]);}
+      snapshot=store.getSnapshot().events;
+      batch=legacyBatch(snapshot);
+    }
+    let path = EVENT_PATH;
+    if (!batch.length) {
+      const cap = settings?.computeMaxTokensPerEvent;
+      if (cap === undefined) {
+        state='idle';lastError=null;nextAttemptAt=null;return /** @type {const} */('idle');
+      }
+      const paired = new Map(snapshot.map(event=>[event.eventId,event]));
+      const refused = [];
+      const computePending=snapshot.filter(event=>event.action==='compute'&&event.signature!==null&&event.upload.state==='pending');
+      for (const event of computePending.slice(0,uploadBatchSize)) {
+        if (!event.compute) continue;
+        const use = paired.get(event.compute.useEventId);
+        if (!use || use.action!=='use' || use.deviceId!==event.deviceId || use.hanaRef!==event.hanaRef
+          || use.upload.state==='rejected') { refused.push({eventId:event.eventId,code:'USAGE_COMPUTE_USE_UNAVAILABLE'}); continue; }
+        if (use.upload.state==='pending') continue;
+        if (computeTokensForCap(event.compute)>cap) { refused.push({eventId:event.eventId,code:'USAGE_COMPUTE_OVER_EVENT_CAP'}); continue; }
+        batch.push(event);
+      }
+      if (refused.length) {
+        try { await store.rejectBeforeUpload(refused,iso()); }
+        catch { return persistenceFailure([]); }
+      }
+      if (!batch.length) {
+        state='idle';lastError=null;nextAttemptAt=null;return /** @type {const} */('idle');
+      }
+      path = COMPUTE_PATH;
+    }
+    if((registration==='unregistered'||registration==='failed')){lastError='DEVICE_NOT_REGISTERED';backoff();return /** @type {const} */('backoff');}
+    let wire;
+    // Validate the complete batch again after applying the current upload settings.
+    try{wire=batch.map(wireEvent);}catch{stop();lastError='UPLOAD_EVENT_INVALID';return /** @type {const} */('stopped');}
     let json='';
     // O1 `POST /v1/usage/events` body is a bare 1–200 item array (hanamesh-server-usage docs/API.md), not an {events:[…]} envelope.
     while(batch.length>0){json=JSON.stringify(wire);if(Buffer.byteLength(json)<=maxBodyBytes)break;batch=batch.slice(0,Math.max(1,Math.floor(batch.length/2)));wire=wire.slice(0,batch.length);if(batch.length===1&&Buffer.byteLength(JSON.stringify(wire))>maxBodyBytes)throw new UsageError('UPLOAD_BATCH_TOO_LARGE');}
-    const ids=batch.map(event=>event.eventId),body=new TextEncoder().encode(json),url=new URL(EVENT_PATH,origin);state='uploading';
+    const ids=batch.map(event=>event.eventId),body=new TextEncoder().encode(json),url=new URL(path,origin);state='uploading';
     try{await store.markUploadIntent(ids);}catch{return persistenceFailure([]);}
     // An await may cross consent withdrawal or identity changes. The original
     // wire payload remains unchanged and is checked again before HTTP signing.
@@ -127,7 +167,11 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
     }
     let response;
     try{
-      const signed=await readyCore.signRequest({method:'POST',path:EVENT_PATH,body});
+      const signed=await readyCore.signRequest({method:'POST',path,body});
+      if (path === COMPUTE_PATH && (link.get()!==readyCore || readyCore.getConsent()!=='granted')) {
+        try{await store.markUploadIntent(ids,false);}catch{return persistenceFailure(ids);}
+        stop();return /** @type {const} */('withheld');
+      }
       response=await fetchImpl(url,{method:'POST',headers:{...signed,'content-type':'application/json',origin},body:json});
     }catch{return await fail('UPLOAD_UNAVAILABLE',ids);}
     if(response.status===401||response.status===403)return await fail('UPLOAD_UNAUTHORIZED',ids);
@@ -153,98 +197,6 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
     failures=0;state='idle';lastError=null;nextAttemptAt=null;lastUploadAt=iso();return /** @type {const} */('uploaded');
   }
   function runOnce(){const run=tail.then(runOnceRaw);tail=run.then(()=>{},()=>{});return run;}
-  /** This is the only one-shot bypass for a current user selection. It never
-   * clears the global unknown gate or arms the ordinary sender's timers.
-   * @param {string[]} eventIds
-   * @returns {Promise<Omit<import('./contracts.js').ResendEventsResult,'health'>>}
-   */
-  async function resendRaw(eventIds){
-    pruneObservations();
-    /** @param {'processed'|'withheld'|'rejected'} resultState
-     * @param {import('./contracts.js').ResendEventsResult['code']} [code]
-     * @param {boolean} [observed]
-     * @returns {Omit<import('./contracts.js').ResendEventsResult,'health'>} */
-    const answer=(resultState,code=null,observed=false)=>({state:resultState,code,events:observed?store.getSnapshot().events.filter(event=>eventIds.includes(event.eventId)).map(delivery):[]});
-    if(persistenceFailed)return answer('rejected','UPLOAD_STATE_PERSIST_FAILED');
-    const scope=()=>{
-      try{const core=link.get();return core===null?null:{core,consent:core.getConsent(),deviceId:core.getDeviceId(),origin:core.getServerOrigin()};}catch{return null;}
-    };
-    const initial=scope();
-    if(initial===null)return answer('rejected','CORE_UNAVAILABLE');
-    if(initial.consent!=='granted')return answer('withheld');
-    const snapshot=store.getSnapshot();
-    /** @type {import('../core/index.js').UsageEvent[]} */const selected=[];
-    for(const id of eventIds){
-      const event=snapshot.events.find(row=>row.eventId===id);
-      if(snapshot.withdrawal!==null||!event||event.deviceId!==initial.deviceId||event.upload.state!=='pending'||event.signature===null
-        ||Buffer.from(event.signature,'base64url').length!==64||Buffer.from(event.signature,'base64url').toString('base64url')!==event.signature)return answer('rejected','RESEND_EVENT_UNAVAILABLE');
-      try{wireEvent(event);}catch{return answer('rejected','RESEND_EVENT_UNAVAILABLE');}
-      selected.push(event);
-    }
-    stop();
-    if(initial.origin===null){state='offline';lastError='UPLOAD_UNAVAILABLE';return answer('rejected','RESEND_FAILED');}
-    const origin=initial.origin;
-    const ready=()=>{
-      const current=scope();
-      if(current===null)return /** @type {const} */('CORE_UNAVAILABLE');
-      if(current.consent!=='granted')return /** @type {const} */('withheld');
-      if(current.deviceId!==initial.deviceId||current.origin!==origin||store.getSnapshot().withdrawal!==null)return /** @type {const} */('RESEND_EVENT_UNAVAILABLE');
-      return current;
-    };
-    /** @param {string[]} ids @param {Map<string,string>} previous @param {string} code */
-    const failed=async(ids,previous,code)=>{
-      try{await store.markResendFailure(ids,previous);}catch{persistenceFailed=true;lastError='UPLOAD_STATE_PERSIST_FAILED';state='unconfirmed';return false;}
-      for(const id of ids)if(!previous.has(id))unconfirmed.delete(id);
-      state=unconfirmed.size>0?'unconfirmed':'stopped';lastError=code;return true;
-    };
-    let offset=0;
-    while(offset<selected.length){
-      const check=ready();
-      if(typeof check==='string')return check==='withheld'?answer('withheld'):answer('rejected',check);
-      let batch=selected.slice(offset,offset+uploadBatchSize),wire=batch.map(wireEvent),json=JSON.stringify(wire);
-      while(Buffer.byteLength(json)>maxBodyBytes&&batch.length>1){batch=batch.slice(0,Math.ceil(batch.length/2));wire=batch.map(wireEvent);json=JSON.stringify(wire);}
-      if(Buffer.byteLength(json)>maxBodyBytes)return answer('rejected','RESEND_EVENT_UNAVAILABLE');
-      const ids=batch.map(event=>event.eventId),previous=new Map();
-      for(const id of ids)if(unconfirmed.has(id))previous.set(id,unconfirmed.get(id));
-      // Whole selection was admitted above. Reread each remaining original
-      // after earlier batches/awaits; never replay a now-deleted or changed row.
-      const current=store.getSnapshot();
-      if(batch.some(event=>{const row=current.events.find(item=>item.eventId===event.eventId);return !row||row.upload.state!=='pending'||JSON.stringify(wireEvent(row))!==JSON.stringify(wireEvent(event));}))return answer('rejected','RESEND_EVENT_UNAVAILABLE',true);
-      try{await store.markResendIntent(ids);}catch{persistenceFailed=true;state=unconfirmed.size>0?'unconfirmed':'stopped';lastError='UPLOAD_STATE_PERSIST_FAILED';return answer('rejected','UPLOAD_STATE_PERSIST_FAILED',offset>0);}
-      ids.forEach(id=>unconfirmed.set(id,previous.get(id)??'UPLOAD_ATTEMPT_UNCONFIRMED'));
-      const afterWrite=ready();
-      if(typeof afterWrite==='string')return afterWrite==='withheld'?answer('withheld'):answer('rejected',afterWrite);
-      const body=new TextEncoder().encode(json);let response;
-      try{
-        const signed=await afterWrite.core.signRequest({method:'POST',path:EVENT_PATH,body});
-        const afterSign=ready();
-        if(typeof afterSign==='string')return afterSign==='withheld'?answer('withheld'):answer('rejected',afterSign);
-        response=await fetchImpl(new URL(EVENT_PATH,origin),{method:'POST',headers:{...signed,'content-type':'application/json',origin},body:json});
-      }catch{if(!await failed(ids,previous,'UPLOAD_UNAVAILABLE'))return answer('rejected','UPLOAD_STATE_PERSIST_FAILED',true);offset+=batch.length;continue;}
-      if(response.status<200||response.status>=300){
-        const answered=await serverError(response);
-        if(answered.unknown){
-          holdUnknown(ids,'USAGE_STORAGE_UNAVAILABLE');
-          try{await store.markAttempts(ids,'USAGE_STORAGE_UNAVAILABLE');}catch{persistenceFailed=true;lastError='UPLOAD_STATE_PERSIST_FAILED';return answer('rejected','UPLOAD_STATE_PERSIST_FAILED',true);}
-        }else if(!await failed(ids,previous,response.status===401||response.status===403?'UPLOAD_UNAUTHORIZED':answered.code??`UPLOAD_HTTP_${response.status}`))return answer('rejected','UPLOAD_STATE_PERSIST_FAILED',true);
-        offset+=batch.length;continue;
-      }
-      let result;
-      try{result=/** @type {import('../core/index.js').IngestBatchResult} */(await response.json());if(Object.keys(result).sort().join('|')!=='accepted|duplicates|durability|rejected'||result.durability!=='committed')throw new UsageError('UPLOAD_RESPONSE_INVALID');}
-      catch{if(!await failed(ids,previous,'UPLOAD_RESPONSE_INVALID'))return answer('rejected','UPLOAD_STATE_PERSIST_FAILED',true);offset+=batch.length;continue;}
-      try{await store.applyUpload(ids,result,iso());}
-      catch(error){
-        if(error instanceof UsageError&&error.code==='INVALID_UPLOAD_RESULT'){if(!await failed(ids,previous,'UPLOAD_RESPONSE_INVALID'))return answer('rejected','UPLOAD_STATE_PERSIST_FAILED',true);offset+=batch.length;continue;}
-        persistenceFailed=true;state='unconfirmed';lastError='UPLOAD_STATE_PERSIST_FAILED';return answer('rejected','UPLOAD_STATE_PERSIST_FAILED',true);
-      }
-      pruneObservations();const rejected=new Set(result.rejected.map(item=>item.eventId));ids.filter(id=>!rejected.has(id)).forEach(id=>confirmed.add(id));
-      lastUploadAt=iso();lastError=unconfirmed.size>0?(unconfirmed.values().next().value??null):null;
-      state=unconfirmed.size>0?'unconfirmed':'idle';offset+=batch.length;
-    }
-    return answer('processed',null,true);
-  }
-  /** @param {string[]} eventIds */
-  function resend(eventIds){const run=tail.then(()=>resendRaw([...eventIds]));tail=run.then(()=>{},()=>{});return run;}
   /** Only the formally supplied safe error marks an unknown COMMIT. @param {Response} response */
   async function unknownCommit(response){return (await serverError(response)).unknown;}
   /** Reads a non-2xx body once. `code` is the server's C-USAGE error code when it is a token, so health can say what the
@@ -328,7 +280,7 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
     }while(after!==null);
     return {state:'available',deviceId,total:events.length,events,code:null,httpStatus:status,checkedAt};
   }
-  /** @param {import('../core/index.js').UsageEvent} event @returns {import('./contracts.js').ResendEventsResult['events'][number]} */
+  /** @param {import('../core/index.js').UsageEvent} event @returns {import('./contracts.js').CollectionObservation['events'][number]} */
   function delivery(event){return {eventId:event.eventId,delivery:unconfirmed.has(event.eventId)?'unconfirmed':event.upload.state==='rejected'?'rejected':confirmed.has(event.eventId)?'confirmed':['sent','duplicate'].includes(event.upload.state)?'unconfirmed':'pending',code:unconfirmed.get(event.eventId)??event.upload.code};}
-  return {start,stop,runOnce,resend,withdraw,retryWithdrawal,grant,readRemote,delivery,drain:()=>tail,health:()=>{pruneObservations();return {state,...counts(),lastUploadAt,nextAttemptAt,lastError,uploadIntervalMs:sharedSettings?.uploadIntervalMs ?? null,settings:sharedSettings};}};
+  return {start,stop,runOnce,withdraw,retryWithdrawal,grant,readRemote,delivery,drain:()=>tail,health:()=>{pruneObservations();return {state,...counts(),lastUploadAt,nextAttemptAt,lastError,uploadIntervalMs:sharedSettings?.uploadIntervalMs ?? null,settings:sharedSettings};}};
 }

@@ -78,14 +78,14 @@ test('Q61 invalid policy is rejected before any Context/storage effect',async()=
  for(const config of [{eventRetentionDays:0},{eventRetentionDays:0.5},{eventRetentionDays:NaN},{queryLimit:0},{queryLimit:1001}])await assert.rejects(apply({},config),{code:'INVALID_CONFIG'});
 });
 
-test('Q61 an unreadable bundle cannot prove removal of a previously accepted install',async()=>{
+test('Q61 an unreadable bundle cannot prove removal of a previously accepted install: it is skipped and its record kept',async()=>{
  for(const broken of [{version:'not-a-version'},{error:{code:'BUNDLE_LOAD_FAILED'}},{version:undefined}]){
   const g=new Global();g.snapshot.inventory.last={scannedAt:'2026-09-19T00:00:00.000Z',items:[{hanaRef:'example',version:'1.0.0',entryId:'bundle:example',disabled:false}]};
   const before=structuredClone(g.get()),notes=[];let signatures=0;
   const manager={listBundles:async()=>[{name:'example',version:'1.0.0',installed:true,availability:'profile',enabled:true,...broken}]};
   const ctx={get:name=>name==='pluginManager'?manager:undefined,on:()=>()=>{}};
   const inventory=createInventory({ctx,store:new core.EventStore(g),link:{get:()=>({getConsent:()=> 'granted',getDeviceId:()=> 'If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk',sign:()=>{signatures++;return Buffer.alloc(64);}})},inventoryIntervalMs:300000,note:code=>notes.push(code)});
-  try{await assert.rejects(inventory.scan(),{code:'INVENTORY_FAILED'});assert.equal(g.writes,0);assert.deepEqual(g.get(),before);assert.equal(signatures,0);assert.equal(inventory.health().available,false);assert(notes.includes('INVENTORY_FAILED'));}
+  try{const result=await inventory.scan();assert.deepEqual(result.events,[]);assert.equal(result.skipped.length,1);assert.deepEqual(g.get().inventory.last.items,before.inventory.last.items);assert.deepEqual(g.get().events,before.events);assert.equal(signatures,0);assert.equal(inventory.health().available,true);assert(notes.includes('INVENTORY_ENTRY_UNREADABLE'));}
   finally{await inventory.close();}
  }
 });

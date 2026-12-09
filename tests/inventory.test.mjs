@@ -40,8 +40,9 @@ test('rc.2 errors preserve an accepted inventory baseline until the bundle is re
   try{
     await f.inventory.scan();const before=structuredClone(f.store.getSnapshot());
     f.setBundles([rc2Bundle('a',undefined,{error:{code:'not-bundle'}})]);
-    await assert.rejects(f.inventory.scan(),error=>error.code==='INVENTORY_FAILED');
-    assert.deepEqual(f.store.getSnapshot(),before);
+    const skippedScan=await f.inventory.scan();assert.deepEqual(skippedScan.events,[]);assert.deepEqual(skippedScan.skipped,[{name:'a',reason:'not-bundle'}]);
+    assert.deepEqual(f.store.getSnapshot().events,before.events);assert.deepEqual(f.store.getSnapshot().inventory.last.items,before.inventory.last.items);
+    assert.deepEqual(f.inventory.health().skipped,[{name:'a',reason:'not-bundle'}]);assert.equal(f.inventory.health().available,true);
     f.setBundles([rc2Bundle('a','1.0.0')]);assert.deepEqual((await f.inventory.scan()).events,[]);
   }finally{await f.inventory.close();}
 });
@@ -71,7 +72,7 @@ test('installation-supplied and undeclared bundles are not user installs',async(
 });
 test('an unreadable profile bundle is isolated, counted and named; withheld consent updates the snapshot without events',async()=>{
   const f=harness({consent:'withheld',bundles:[bundle('a','1.0.0'),bundle('bad','not-a-version'),bundle('broken','1.0.0',{error:{code:'x'}})]});
-  const result=await f.inventory.scan();assert.deepEqual(result.events,[]);assert.equal(result.unreadable,2);
+  const result=await f.inventory.scan();assert.deepEqual(result.events,[]);assert.deepEqual(result.skipped,[{name:'bad',reason:'invalid-version'},{name:'broken',reason:'x'}]);
   assert.deepEqual(f.notes,['INVENTORY_ENTRY_UNREADABLE','INVENTORY_ENTRY_UNREADABLE']);
   assert.deepEqual(f.store.getSnapshot().inventory.last.items.map(item=>item.hanaRef),['a']);await f.inventory.close();
 });
@@ -96,10 +97,28 @@ test('upgrading from the loader inventory retracts never-sent install events for
 });
 test('a declared profile bundle that is momentarily unreadable (availability missing) is not recorded as uninstalled',async()=>{
   const f=harness();await f.inventory.scan();
-  f.setBundles([bundle('a','1.0.0',{availability:'missing',error:{code:'BUNDLE_UNREADABLE'}}),bundle('b','2.0.0')]);
-  await assert.rejects(f.inventory.scan(),error=>error.code==='INVENTORY_FAILED');
+  f.setBundles([bundle('a','1.0.0',{availability:'missing'}),bundle('b','2.0.0')]);
+  assert.deepEqual((await f.inventory.scan()).skipped,[{name:'a',reason:'missing'}]);
   assert.deepEqual(f.store.getSnapshot().events.map(event=>event.action),['install','install'],'no uninstall for a');
   f.setBundles([bundle('a','1.0.0'),bundle('b','2.0.0')]);assert.deepEqual((await f.inventory.scan()).events,[]);await f.inventory.close();
+});
+test('one incompatible plugin is skipped with its reason; the rest of the inventory keeps recording (mini dsh-jumpserver)',async()=>{
+  const f=harness({bundles:[bundle('dsh-jumpserver','0.12.0'),bundle('a','1.0.0')]});
+  try{
+    assert.deepEqual(actions(await f.inventory.scan()),[['install','a','1.0.0'],['install','dsh-jumpserver','0.12.0']]);
+    // DSH 0.2.2 BundleInfo for a profile bundle whose requirements reject the running DSH: version kept, error incompatible-version.
+    const incompatible={code:'incompatible-version',incompatible:[{name:'dsh-jumpserver',version:'0.12.0',runtimeVersion:'0.2.2-rc.5',requirements:{'engines.dsh':'^0.2.0-alpha.1'}}]};
+    f.setBundles([bundle('dsh-jumpserver','0.12.0',{enabled:true,error:incompatible}),bundle('a','1.0.0'),bundle('new-one','3.0.0')]);
+    const result=await f.inventory.scan();
+    assert.deepEqual(actions(result),[['install','new-one','3.0.0']],'a new install is recorded although another plugin cannot load');
+    assert.deepEqual(result.skipped,[{name:'dsh-jumpserver',reason:'incompatible-version'}]);
+    assert.deepEqual(f.store.getSnapshot().inventory.last.items.map(item=>item.hanaRef),['a','dsh-jumpserver','new-one'],'the skipped plugin keeps its accepted record');
+    assert.deepEqual(f.store.getSnapshot().events.filter(event=>event.action==='uninstall'),[]);
+    const health=f.inventory.health();assert.equal(health.available,true);assert.equal(health.lastError,null);assert.deepEqual(health.skipped,[{name:'dsh-jumpserver',reason:'incompatible-version'}]);
+    f.setBundles([bundle('a','1.0.0'),bundle('new-one','3.0.0')]);
+    assert.deepEqual(actions(await f.inventory.scan()),[['uninstall','dsh-jumpserver','0.12.0']],'a real removal is still recorded once DSH stops declaring it');
+    assert.deepEqual(f.inventory.health().skipped,[]);
+  }finally{await f.inventory.close();}
 });
 test('legacy retraction keeps attempted-but-unconfirmed events and declared bundles that are unreadable during the scan',async()=>{
   const global=new Global();

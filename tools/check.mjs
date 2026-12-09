@@ -16,7 +16,7 @@ const closureTree=JSON.parse(closure.stdout);
 for(const entry of Array.isArray(closureTree)?closureTree:[closureTree])assert.deepEqual(entry.problems??[],[]);
 const physical=assertPhysicalClosure(process.cwd(),pkg,lock);
 console.log(JSON.stringify({closureManager:pnpmLayout?'pnpm':'npm',...physical}));
-assert.equal(pkg.name,'@hanamesh/usage');assert.equal(pkg.version,'0.3.0-rc.20');assert.equal(pkg.private,undefined);assert.equal(pkg.license,'MIT');
+assert.equal(pkg.name,'@hanamesh/usage');assert.equal(pkg.version,'0.5.1');assert.equal(pkg.private,undefined);assert.equal(pkg.license,'MIT');
 assert.deepEqual(pkg.dependencies??{},{});assert.equal(Object.keys(pkg.peerDependencies).filter(name=>name.startsWith('@hanamesh/')||name.startsWith('hanamesh-')).length,0);
 assert.equal(pkg.dsh?.bundle?.patch,'./profile/cordis.patch.yml');assert.equal(pkg.dsh?.client?.platform,'web');assert.equal(pkg.exports['./client'].default,'./lib/client.js');assert(pkg.files.includes('profile'));assert(existsSync(pkg.dsh.bundle.patch));
 // Runtime has no HanaMesh SDK dependency; tests consume the exact packed Core public fixtures.
@@ -51,11 +51,12 @@ for(const p of sources){
    assert.match(s,/getServerOrigin/);assert.match(s,/new URL\(/);
  }else if(p==='src/client/index.ts'){
    const calls=[...s.matchAll(/\bfetch\s*\(([^,]+),/g)].map(match=>match[1]);
-   assert.deepEqual(calls,['path','path',"'api/hanamesh/usage/panel/view'","'api/hanamesh/usage/panel/view'"],`client only uses its own authenticated view and resend bridge ${p}`);
+   assert.deepEqual(calls,['path','path'],`client fetch calls go through its own authenticated bridge ${p}`);
    assert.doesNotMatch(s,/verificationPath|UsageVerificationPanel|fetchUsageVerification/);
    const local=[...s.matchAll(/\bawait usageFetch\(([^,]+),/g)].map(match=>match[1]);
-   assert.deepEqual(local,["'api/hanamesh/usage/events/resend'","'api/hanamesh/usage/panel'","'api/hanamesh/usage/panel'","'api/hanamesh/usage/panel/remote'"],`normal calls stay on their own authenticated routes ${p}`);
-   assert.equal((s.match(/\busageFetch\(/g)??[]).length,5,`no extra local control fetch caller ${p}`);
+   assert.deepEqual(local,["'api/hanamesh/usage/panel'","'api/hanamesh/usage/panel/contributions'+query","'api/hanamesh/usage/panel/remote'"],`normal calls stay on their own authenticated routes ${p}`);
+   assert.match(s,/const query=cursor===null\?'':'\?'\+new URLSearchParams\(\{cursor\}\);/,`contribution pagination encodes only the cursor ${p}`);
+   assert.equal((s.match(/\busageFetch\(/g)??[]).length,4,`no extra local control fetch caller ${p}`);
    assert.match(s,/method:'GET'/);assert.doesNotMatch(s,/https?:|ctx\.get\(/);
  }else assert.doesNotMatch(s,/\bfetch\s*\(/,`outbound fetch ${p}`);
  assert.doesNotMatch(s,/\bconsole\.(?:log|error|warn)\s*\(/,`boundary ${p}`);

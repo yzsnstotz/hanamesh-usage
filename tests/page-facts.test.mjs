@@ -31,6 +31,27 @@ test('Usage pages replaces fork notification with host-issued single-use facts f
   assert(events.every(e=>e.action==='open'&&e.hanaRef===canonical.name&&e.sourcePlugin===canonical.name&&Buffer.from(e.signature,'base64url').length===64));
  }finally{await h.close();}
 });
+for(const [ledgerFallback,advanceMs] of [['duplicate',0],['EVENT_IDENTITY_CONFLICT',1]]){
+ test(`Usage pages replaces replay with credential admission rejection before ${ledgerFallback}`,async t=>{
+  const now=Date.UTC(2026,10,22);
+  t.mock.timers.enable({apis:['Date'],now});
+  const h=await setup();try{
+   const issued=await h.pages.issue(peer,request());assert.equal(issued.disposition,'issued');
+   const presentation={credential:issued.credential};
+   const first=await h.pages.presented(peer,presentation);assert.equal(first.disposition,'recorded');
+   assert.equal(typeof first.eventId,'string');assert.notEqual(first.eventId,'');
+   const events=h.api.events().events,writes=h.eg.writes;
+   // Without credential consumption, an unchanged clock reaches ledger dedup;
+   // advancing it changes occurredAt and reaches EVENT_IDENTITY_CONFLICT.
+   t.mock.timers.setTime(now+advanceMs);
+   assert.deepStrictEqual(await h.pages.presented(peer,presentation),{disposition:'rejected'});
+   const after=h.api.events().events;
+   assert.deepStrictEqual(after,events);assert.equal(after.length,events.length);
+   assert.equal(after.filter(event=>event.eventId===first.eventId).length,1);
+   assert.equal(h.eg.writes,writes);
+  }finally{await h.close();t.mock.timers.reset();}
+ });
+}
 test('pages rejects forged source, payload changes, cross-peer and unknown credentials',async()=>{
  const h=await setup();try{
   for(const patch of [{moduleName:'other'},{moduleName:'@deepseek-ai/dsh-client-ui-settings-general'},{surface:'market.details'},{packageName:'claimed-other'}])assert.equal((await h.pages.issue(peer,{...request(),...patch})).disposition,'rejected');

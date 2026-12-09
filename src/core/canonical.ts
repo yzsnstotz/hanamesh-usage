@@ -1,3 +1,5 @@
+import { computeSigningJSON, type UsageCompute } from './compute-event.js';
+
 function normalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(normalize);
   if (value !== null && typeof value === 'object') {
@@ -8,7 +10,11 @@ function normalize(value: unknown): unknown {
 }
 
 /** O1 usage server signing input (hanamesh-server-usage docs/API.md): keys strictly in this order, only the six signed fields. */
-export function signingJSON(event: {deviceId: string; hanaRef: string; action: string; occurredAt: string; eventId: string; nonce: string}): string {
+export function signingJSON(event: {deviceId: string; hanaRef: string; action: string; occurredAt: string; eventId: string; nonce: string; compute?: UsageCompute}): string {
+  if (event.action === 'compute' && event.compute) {
+    return computeSigningJSON({...event,action:'compute',channel:'dsh',compute:event.compute,
+      evidence:{level:'self-reported',scheme:null,ref:null,receipt:null}});
+  }
   return JSON.stringify({deviceId: event.deviceId, hanaRef: event.hanaRef, action: event.action, occurredAt: event.occurredAt, eventId: event.eventId, nonce: event.nonce});
 }
 

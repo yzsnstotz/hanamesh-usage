@@ -31,7 +31,7 @@ test('uploads wait, visibly, until Core reports the device registered (registrat
   const f=await fixture();
   const store=f.store,requests=[];
   const core={getConsent:()=> 'granted',getDeviceId:()=> 'If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk',getServerOrigin:()=> 'https://usage.example',getSession:()=>({registration}),signRequest:async()=>({'x-hm-device-id':'If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk','x-hm-timestamp':'1','x-hm-nonce':'n','x-hm-signature':'s'})};
-  const reporter=host.createUsageReporter({store,link:{get:()=>core},uploadIntervalMs:60000,uploadBatchSize:200,fetchImpl:async(url,options)=>{const policy=sharedSettingsResponse(url,options);if(policy)return policy;requests.push(options);const n=JSON.parse(options.body).length;return new Response(JSON.stringify({accepted:n,duplicates:0,rejected:[],durability:'committed'}),{status:200});}});
+  const reporter=host.createUsageReporter({store,link:{get:()=>core},uploadIntervalMs:60000,uploadBatchSize:200,now:()=>Date.parse('2026-09-19T00:01:00.000Z'),fetchImpl:async(url,options)=>{const policy=sharedSettingsResponse(url,options);if(policy)return policy;requests.push(options);const n=JSON.parse(options.body).length;return new Response(JSON.stringify({accepted:n,duplicates:0,rejected:[],durability:'committed'}),{status:200});}});
   try{
     assert.equal(await reporter.runOnce(),'backoff');assert.equal(reporter.health().lastError,'DEVICE_NOT_REGISTERED');assert.equal(requests.length,0,'nothing is sent before registration');
     registration='registered';assert.equal(await reporter.runOnce(),'uploaded');assert.equal(requests.length,1);

@@ -20,7 +20,7 @@ const health = {
   deviceId: 'If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk',
   outbox: { state: 'offline', pending: 3, sent: 5, duplicate: 1, rejected: 0, lastUploadAt: null, nextAttemptAt: null, lastError: null },
   withdrawal: { requestedAt: '2026-10-15T00:00:01.007Z', deviceId: 'If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk', state: 'pending', lastError: 'WITHDRAW_UNAVAILABLE', attempts: 2, deletedEvents: null },
-  inventory: { available: false, source: 'none', lastScanAt: null, lastError: null, failureKind: null, unreadable: 0, detail: null },
+  inventory: { available: false, source: 'none', lastScanAt: null, lastError: null, failureKind: null, skipped: [], detail: null },
   filtered: { commands: 0, pages: 0 },
 };
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -56,7 +56,7 @@ function materialize(fetch, globalFetch) {
   const globals = { fetch: globalFetch ?? (() => { throw Error('unexpected global fetch'); }) };
   runInNewContext(readFileSync(bundle, 'utf8'), {
     window: { __ModuleLoader__: { load(value) { registration = value; } }, __DSH_TRANSPORT__: carrier },
-    globalThis: globals, AbortController, Response, Headers, URL, setTimeout, clearTimeout,
+    globalThis: globals, AbortController, Response, Headers, URL, URLSearchParams, setTimeout, clearTimeout,
   });
   assert.equal(registration?.id, '@hanamesh/usage');
   const production = registration.factory(name => { assert.equal(name, 'react'); return react; });
@@ -133,32 +133,28 @@ const panelFixture = {
   policy: { eventRetentionDays: 90, queryLimit: 100, maxQueryLimit: 1000 }, subject: { deviceId: health.deviceId, principalId: null, reason: null },
   consent: 'granted', core: 'present', total: 3, withdrawal: null,
   outbox: { state: 'idle', pending: 1, sent: 1, duplicate: 0, rejected: 1, lastUploadAt: null, nextAttemptAt: null, lastError: 'UPLOAD_HTTP_502' }, failures: {},
-  inventory: { available: false, source: 'plugin-manager', lastScanAt: null, lastError: 'INVENTORY_SOURCE_UNREADABLE', failureKind: 'TypeError', unreadable: 1, detail: null }, filtered: { commands: 2, pages: 1 },
+  inventory: { available: false, source: 'plugin-manager', lastScanAt: null, lastError: 'INVENTORY_SOURCE_UNREADABLE', failureKind: 'TypeError', skipped: [{ name: 'dsh-jumpserver', reason: 'incompatible-version' }], detail: null }, filtered: { commands: 2, pages: 1 },
   events: [
     row('aaaaaaaa-aaaa-5aaa-8aaa-aaaaaaaaaaa1', 'dsh-no-long-sit', 'use', '2026-10-15T01:00:00.000Z', 'sent'),
     row('aaaaaaaa-aaaa-5aaa-8aaa-aaaaaaaaaaa2', 'hanamesh-usage', 'open', '2026-10-15T02:00:00.000Z', 'rejected', 'USAGE_POINTS_HANA_REF_UNRESOLVED'),
     row('aaaaaaaa-aaaa-5aaa-8aaa-aaaaaaaaaaa3', 'dsh-no-long-sit', 'install', '2026-10-15T00:30:00.000Z', 'pending'),
   ],
 };
-test('settings endpoint 404 explains the old backend and displays the actual next automatic retry',async()=>{
+test('a backing-off outbox identifies the pause reason and separately shows the waiting count',async()=>{
   const nextAttemptAt='2026-10-16T04:05:06.000Z';
   const panel={...panelFixture,outbox:{...panelFixture.outbox,state:'backoff',pending:3,lastError:'USAGE_SETTINGS_HTTP_404',nextAttemptAt}};
   const h=materialize(async(path,init)=>{
     assert.equal(init.method,'GET','reading the notice must not upload or retry');
     if(path==='api/hanamesh/usage/panel')return json(panel);
+    if(path==='api/hanamesh/usage/panel/contributions')return json(null);
     assert.equal(path,'api/hanamesh/usage/panel/remote');
     return json({state:'unknown',total:null,code:'REMOTE_UNAVAILABLE',events:[]});
   });
   try{
     h.render(h.api.UsageRecords);await h.settle();
     const visible=text(h.tree);
-    assert.match(visible,/后端版本过旧，缺上报设置接口/);
-    assert.match(visible,/升级后端后自动重试/);
-    assert.match(visible,/等待上报 3 条/);
-    assert.match(visible,/下次自动重试/);
-    const retry=nodes(h.tree).find(node=>node.type==='time'&&node.props.dateTime===nextAttemptAt);
-    assert(retry,'the server-projected nextAttemptAt must survive parsing and reach the visible time element');
-    assert.equal(text(retry),new Date(nextAttemptAt).toLocaleString());
+    assert.match(visible,/等待上报 3/);
+    assert.match(visible,/上报暂停.*后端版本过旧/, 'the exact paused branch is explained');
     assert.equal(nodes(h.tree).filter(node=>node.props['data-hanamesh-usage-row']==='pending').length,1);
   }finally{h.dispose();}
 });
@@ -174,6 +170,7 @@ function enabledClient(reply = (call, input) => ({ call, input, result: { dispos
     calls.push({ path, init });
     if (path === capabilityPath) return Promise.resolve(json({ enabled: true, calls: methods, deviceId: health.deviceId }));
     if (path === 'api/hanamesh/usage/panel') return Promise.resolve(json(panelFixture));
+    if (path === 'api/hanamesh/usage/panel/contributions') return Promise.resolve(json({scope:'account',rows:[{hanaRef:'contribution-plugin',devices:2,actions:{install:1,open:2,use:3,uninstall:4}}],next:null}));
     if (path === 'api/hanamesh/usage/panel/remote') return Promise.resolve(json({ state: 'available', deviceId: health.deviceId, total: 4, events: [{ eventId: 'aaaaaaaa-aaaa-5aaa-8aaa-aaaaaaaaaaa1', hanaRef: 'dsh-no-long-sit', action: 'use', occurredAt: '2026-10-15T01:00:00.000Z', receivedAt: '2026-10-15T01:00:01.000Z', hostNote: { code: 'USAGE_POINTS_SCORING_DISABLED' } }], code: null, httpStatus: 200, checkedAt: '2026-10-15T00:00:00.000Z' }));
     assert.equal(path, callPath);
     const { call, input } = JSON.parse(init.body);
@@ -336,25 +333,76 @@ test('VCLIENT17 documented service error code survives the bridge while raw text
   });
 });
 
-test('VCLIENT12 Usage Settings shows the records natively (no iframe), with reasons, and keeps resend under 诊断', async () => {
+test('VCLIENT12 the Usage tab shows the records natively (no iframe) with their reasons and nothing outside the design', async () => {
   const { h, calls } = enabledClient(); requireBridge(h);
   h.render(h.api.UsagePanel); await h.settle();
   assert.equal(nodes(h.tree).filter(node => node.type === 'iframe').length, 0);
   const all = text(h.tree);
-  assert.match(all, /HanaMesh 使用记录/); assert.match(all, /已同意/);
-  assert.match(all, /服务端已收到 1 条，等待上报 1 条，未被接收 1 条/);
+  assert.match(all, /记录使用情况/);
+  assert.match(all, /本机记录 3.*已上报 1.*等待上报 1.*未被接收 1/);
+  assert.match(all, /近 30 天贡献.*contribution-plugin.*1 2 3 4 2/);
   assert.match(all, /dsh-no-long-sit/); assert.match(all, /使用/); assert.match(all, /打开/); assert.match(all, /安装/);
-  assert.match(all, /未被接收：该插件不在 HanaMesh 目录里/);
-  assert.match(all, /关闭「数据授权」/);
-  assert.match(all, /服务端已收到 · 官方插件 · 不计积分/, 'host note read automatically once consent is on');
-  assert.match(all, /服务端回了 HTTP 502/);assert.match(all, /插件清单：读取 DSH 插件管理服务出错（TypeError）/);
-  assert.match(all, /有 1 个已装插件这次读不到版本信息/);assert.match(all, /已忽略 2 次命令、1 次页面打开/);
-  assert(!nodes(h.tree).some(node=>node.type==='textarea'));
-  assert.equal(nodes(h.tree).filter(node=>node.type==='select'&&node.props['aria-label']==='上传状态').length,1);assert.equal(nodes(h.tree).filter(node=>node.type==='details').length>=2,true);
+  assert.match(all, /该插件不在 HanaMesh 目录里.*无需处理/);
+  assert.match(all, /仅本机保留的记录无需处理/);
+  assert.match(all, /已上报 · 官方插件不计积分/, 'host note read automatically once consent is on');
+  assert.deepEqual(nodes(nodes(h.tree).find(node=>node.props.role==='group'&&node.props['aria-label']==='按状态筛选')).filter(node=>node.type==='button').map(text),['全部','已上报','等待上报','仅本地保留']);
+  const folds=nodes(h.tree).filter(node=>node.type==='details');
+  assert.equal(folds.length,2);
+  assert(folds.every(node=>node.props.open!==true),'explanation and local details start closed');
+  assert.match(text(folds[1]),/本机记录明细 · 3.*按|本机记录明细 · 3/);
+  assert.equal(nodes(h.tree).filter(node=>['input','textarea','select'].includes(node.type)).length,0,'no search, diagnostics editor or re-send controls');
+  assert.doesNotMatch(all, /插件清单|已忽略|刷新|诊断|重发/);
   assert.equal(calls.filter(call => call.init?.method === 'POST').length, 0, 'reading the panel never writes');
-  click(h, /查看服务端记录数/); await h.settle();
-  assert.match(text(h.tree), /服务端有本设备的原始记录 4 条/);
   h.dispose();
+});
+
+/** A DSH locale service (dsh-client-locale LocaleFace) whose active language is `active`, resolving through `chain`. */
+function fakeLocale(active, chain = [active, 'en']) {
+  const dicts = new Map(), listeners = new Set();let current = active;
+  return {
+    register(ns, value) { dicts.set(ns, value); for (const fn of listeners) fn(); return () => dicts.delete(ns); },
+    bind(ns) { return (key, params) => { const d = dicts.get(ns) ?? {}; const lang = [current, ...chain].find(id => d[id]?.[key] !== undefined); const template = lang ? d[lang][key] : key; return params ? template.replace(/\{(\w+)\}/g, (m, n) => n in params ? String(params[n]) : m) : template; }; },
+    getSnapshot() { return { active: current }; },
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    switchTo(id) { current = id; for (const fn of [...listeners]) fn(); },
+  };
+}
+async function withLocale(h, face) {
+  const entries = [];
+  const ctx = { locale: face, on: () => () => {}, effect: fn => fn(), remote: { $mount: async () => () => {} },
+    layout: { selectPanel() {} }, inject(deps, run) { run(ctx); return Promise.resolve(); },
+    slots: { inject(name, fn) { fn(); }, register(options) { entries.push(options); return () => {}; } } };
+  await h.api.apply(ctx);
+  return entries;
+}
+test('VCLIENT12-en the Usage page follows the DSH language: English with no Chinese text, dates in the active language', async () => {
+  const { h } = enabledClient(); requireBridge(h);
+  const face = fakeLocale('en');
+  await withLocale(h, face);
+  h.render(h.api.UsagePanel); await h.settle();
+  const all = text(h.tree);
+  assert.doesNotMatch(all.replace(/\.hm-usage[\s\S]*?\}\s/g, ''), /[一-鿿]/, 'no hard-coded Chinese remains on the English page');
+  assert.match(all, /Record usage/);
+  assert.match(all, /On this device 3.*Received 1.*Waiting to upload 1.*Not accepted 1/);
+  assert.match(all, /This plugin isn't in the HanaMesh catalog.*No action needed/);
+  assert.match(all, /Sent · official plugins earn no points/);
+  assert.equal(nodes(h.tree).filter(node => node.props.role === 'group' && node.props['aria-label'] === 'Filter by status').length, 1);
+  const row = nodes(h.tree).find(node => node.props['data-hanamesh-usage-row'] === 'sent');
+  assert.equal(text(row.children[0]), new Date('2026-10-15T01:00:00.000Z').toLocaleString('en'));
+  face.switchTo('zh'); await h.settle();
+  assert.match(text(h.tree), /记录使用情况/, 'switching the DSH language re-renders the open page');
+  h.dispose();
+});
+test('the Usage tab label follows the DSH language', async () => {
+  const { h } = enabledClient();
+  const face = fakeLocale('en');
+  const entries = await withLocale(h, face);
+  const labels = () => Object.fromEntries(entries.map(entry => [`${entry.name}:${entry.id ?? entry.key}`, typeof entry.label === 'function' ? entry.label() : entry.label]));
+  assert.deepEqual(labels(), { 'hanamesh.tab:usage': 'Usage' });
+  face.switchTo('zh');
+  assert.deepEqual(labels(), { 'hanamesh.tab:usage': '使用记录' });
+  face.switchTo('ja');
+  assert.equal(labels()['hanamesh.tab:usage'], 'Usage', 'languages without a Usage dictionary fall back to English like DSH');
 });
 
 test('VCLIENT13 editor stays hidden until capability resolves and aborts capability work on disposal', async () => {
@@ -395,14 +443,57 @@ test('VCLIENT15 native editor shows bounded transport error without a fabricated
 });
 
 
-test('CL1 record filters change only displayed rows and reset restores the local page',async()=>{
+test('CL1 status filters change only displayed rows and 全部 restores the local page',async()=>{
   const {h,calls}=enabledClient();requireBridge(h);h.render(h.api.UsagePanel);await h.settle();
   const visible=()=>nodes(h.tree).filter(node=>node.type==='tr'&&node.props['data-hanamesh-usage-row']);
   assert.equal(visible().length,3);
-  const search=nodes(h.tree).find(node=>node.type==='input'&&node.props['aria-label']==='搜索使用记录');
-  search.props.onChange({currentTarget:{value:'not in these records'}});h.render();assert.equal(visible().length,0);
-  assert.match(text(h.tree),/没有符合筛选条件/);click(h,/清空筛选/);h.render();assert.equal(visible().length,3);
-  nodes(h.tree).find(node=>node.type==='select'&&node.props['aria-label']==='上传状态').props.onChange({currentTarget:{value:'pending'}});h.render();
+  click(h,/^等待上报$/);h.render();
   assert.equal(visible().length,1);assert.equal(visible()[0].props['data-hanamesh-usage-row'],'pending');
+  click(h,/^已上报$/);h.render();assert.deepEqual(visible().map(row=>row.props['data-hanamesh-usage-row']),['sent']);
+  click(h,/^全部$/);h.render();assert.equal(visible().length,3);
   assert.equal(calls.filter(call=>call.init?.method==='POST').length,0);h.dispose();
+});
+
+test('CXI1 the records switch asks Core (owner requestConsent) and re-reads only after a confirmed change; without Core\'s owner it is disabled', async () => {
+  let consent = 'withheld';const asked = [];let answer = true;
+  const h = materialize(async (path, init) => {
+    assert.equal(init.method, 'GET', 'Usage never writes consent itself');
+    if (path === 'api/hanamesh/usage/panel') return json({ ...panelFixture, consent });
+    if (path === 'api/hanamesh/usage/panel/contributions') return json({scope:'device',rows:[],next:null});
+    return json({ state: 'unknown', total: null, code: 'REMOTE_UNAVAILABLE', events: [] });
+  });
+  const requestConsent = async state => {asked.push(state);if (answer) consent = state;return answer;};
+  const switchNode = () => nodes(h.tree).find(node => node.props.role === 'switch');
+  try {
+    h.render(function Tab() {return { type: h.api.UsagePanel, props: { requestConsent }, children: [] };});await h.settle();
+    assert.equal(switchNode().props['aria-checked'], false);assert.equal(switchNode().props.disabled, false);
+    assert.match(text(h.tree), /使用记录已关闭.*关闭期间不记录、不累计积分/);
+    assert(!nodes(h.tree).some(node => node.props['data-hanamesh-usage-row']), 'no records table while recording is off');
+    answer = false;switchNode().props.onClick();await h.settle();
+    assert.deepEqual(asked, ['granted']);assert.equal(switchNode().props['aria-checked'], false, 'a cancelled or unconfirmed change keeps the switch');
+    answer = true;switchNode().props.onClick();await h.settle();
+    assert.deepEqual(asked, ['granted', 'granted']);assert.equal(switchNode().props['aria-checked'], true);
+    assert.match(text(h.tree), /本机记录 3.*已上报 1.*等待上报 1.*未被接收 1/);
+    assert.match(text(h.tree), /本机 · 最近 30 个完整 UTC 日/);
+    switchNode().props.onClick();await h.settle();assert.deepEqual(asked, ['granted', 'granted', 'withheld']);
+  } finally {h.dispose();}
+  const settings = materialize(async (path) => path === 'api/hanamesh/usage/panel' ? json({ ...panelFixture, consent: 'withheld' }) : json({ state: 'unknown', total: null, code: null, events: [] }));
+  settings.render(settings.api.UsagePanel);await settings.settle();
+  assert.equal(nodes(settings.tree).find(node => node.props.role === 'switch').props.disabled, true);
+  settings.dispose();
+});
+
+
+test('a malformed contribution page leaves local records usable and signals a read failure',async()=>{
+  const h=materialize(async(path)=>{
+    if(path==='api/hanamesh/usage/panel')return json(panelFixture);
+    if(path==='api/hanamesh/usage/panel/contributions')return json({scope:'device',rows:[{hanaRef:'malformed',devices:1}],next:null});
+    return json({state:'unknown',total:null,code:'REMOTE_UNAVAILABLE',events:[]});
+  });
+  try{
+    h.render(h.api.UsageRecords);await h.settle();
+    assert.match(text(h.tree),/无法读取这一页/);
+    assert.equal(nodes(h.tree).filter(node=>node.props['data-hanamesh-usage-row']).length,3);
+    assert.doesNotMatch(text(h.tree),/malformed/);
+  }finally{h.dispose();}
 });

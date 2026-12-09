@@ -14,7 +14,7 @@ const tails=new Map();
 const owner=row=>(row.remote?typeof row.remote.remotePluginId==='string'&&row.remote.remotePluginId.length>0:typeof row.pluginId==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]*@[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(row.pluginId))&&typeof row.feature==='string'&&/^(mcp|skill):[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(row.feature);
 /** A call owns one row and one signed event. All modifications serialize across hook/sender processes. */
 export class AgentStore {
-  constructor(root,{timeoutMs=10000}={}){this.root=root;this.dir=join(root,'events');this.installDir=join(root,'installs');this.timeoutMs=timeoutMs;}
+  constructor(root,{timeoutMs=10000}={}){this.root=root;this.dir=join(root,'events');this.installDir=join(root,'installs');this.computeDir=join(root,'compute');this.timeoutMs=timeoutMs;}
   async mutate(task){
     const run=(tails.get(this.root) ?? Promise.resolve()).then(async()=>{
       await mkdir(this.root,{recursive:true,mode:0o700});
@@ -24,7 +24,7 @@ export class AgentStore {
     const tail=run.then(()=>{},()=>{});tails.set(this.root,tail);void tail.then(()=>{if(tails.get(this.root)===tail)tails.delete(this.root);});return run;
   }
   async record(row,consent){return this.observe({factId:row?.factId,channel:row?.channel,occurredAt:row?.occurredAt},row,consent);}
-  async observe(identity,row,consent,{outcome=row?.success}={}){
+  async observe(identity,row,consent,{outcome=row?.success,transcript=null}={}){
     if(!consent)return 'withheld';
     if(!row)return 'unattributed';
     if(!identity||!/^[a-f0-9]{64}$/.test(identity.factId)||!['codex','claude'].includes(identity.channel)||new Date(identity.occurredAt).toISOString()!==identity.occurredAt)throw Error('AGENT_FACT_INVALID');
@@ -41,24 +41,74 @@ export class AgentStore {
     return this.mutate(async()=>{
       await mkdir(this.dir,{recursive:true,mode:0o700});
       const path=join(this.dir,identity.factId+'.json'),existing=await readJSON(path,null);
-      if(!existing){if(value){await atomicJSON(path,value);return 'recorded';}return 'unattributed';}
-      if(existing.channel!==identity.channel||value&&((existing.remote?existing.remote.remotePluginId!==value.remote?.remotePluginId:existing.pluginId!==value.pluginId)||existing.feature!==value.feature)||existing.success!==null||typeof outcome!=='boolean')return 'duplicate';
+      if(!existing){
+        await atomicJSON(path,transcript && value.disposition!=='ambiguous' ? {...value,transcript} : value);
+        return 'recorded';
+      }
+      if(existing.channel!==identity.channel
+        || (existing.remote ? existing.remote.remotePluginId!==value.remote?.remotePluginId : existing.pluginId!==value.pluginId)
+        || existing.feature!==value.feature) return 'duplicate';
+      const next=transcript && existing.disposition!=='ambiguous' && !existing.transcript
+        ? {...existing,transcript} : existing;
+      if(existing.success!==null || typeof outcome!=='boolean'){
+        if(next!==existing)await atomicJSON(path,next);
+        return 'duplicate';
+      }
       if(existing.wire){
         // Signed bytes/delivery never change. A late result is a local observation, not another credit.
         if(typeof existing.observedSuccess==='boolean')return 'duplicate';
-        await atomicJSON(path,{...existing,observedSuccess:outcome});return 'observed';
+        await atomicJSON(path,{...next,observedSuccess:outcome});return 'observed';
       }
-      await atomicJSON(path,{...existing,success:outcome,disposition:'attributed'});return 'promoted';
+      await atomicJSON(path,{...next,success:outcome,disposition:'attributed'});return 'promoted';
     });
   }
   async rows(){
     let names;try{names=await readdir(this.dir);}catch(error){if(error.code==='ENOENT')return [];throw error;}
     return Promise.all(names.filter(name=>/^[a-f0-9]{64}\.json$/.test(name)).sort().map(name=>readJSON(join(this.dir,name),null)));
   }
+  async observeClaudeStop(sessionKey, stoppedAt){
+    return this.mutate(async()=>{
+      const latest = (await this.rows()).filter(row => row.channel==='claude'
+        && row.transcript?.sessionKey===sessionKey && row.occurredAt<=stoppedAt)
+        .sort((a,b)=>b.occurredAt.localeCompare(a.occurredAt))[0];
+      if(!latest || (latest.transcript.stoppedAt??'')>=stoppedAt)return;
+      await atomicJSON(join(this.dir,latest.factId+'.json'),{...latest,transcript:{...latest.transcript,stoppedAt}});
+    });
+  }
+  async computeRows(){
+    let names;
+    try{names=await readdir(this.computeDir);}catch(error){if(error.code==='ENOENT')return [];throw error;}
+    return Promise.all(names.filter(name=>/^[a-f0-9]{64}\.json$/.test(name)).sort()
+      .map(name=>readJSON(join(this.computeDir,name),null)));
+  }
+  async freezeCompute(turnKey,occurredAt,wires,callKeys=[],factIds=[]){
+    return this.mutate(async()=>{
+      const path=join(this.computeDir,turnKey+'.json');
+      if(await readJSON(path,null))return;
+      const claims=new Set(callKeys);
+      if(claims.size && (await this.computeRows()).some(turn=>turn.callKeys?.some(key=>claims.has(key))))return;
+      await mkdir(this.computeDir,{recursive:true,mode:0o700});
+      await atomicJSON(path,{turnKey,occurredAt,callKeys,factIds,events:wires.map(wire=>({wire,delivery:null}))});
+    });
+  }
+  async markCompute(turnKey,eventId,delivery){
+    return this.mutate(async()=>{
+      const path=join(this.computeDir,turnKey+'.json'),turn=await readJSON(path,null);
+      const row=turn?.events.find(item=>item.wire.eventId===eventId);
+      if(!row)throw Error('AGENT_FACT_CHANGED');
+      row.delivery=delivery;
+      await atomicJSON(path,turn);
+    });
+  }
   async prune(settings,now=Date.now()){
     if(!settings)return;
     return this.mutate(async()=>{
       for(const row of await this.rows())if(Date.parse(row.occurredAt)<now-settings.backfillWindowDays*86400000){await rm(join(this.dir,`${row.factId}.json`),{force:true});}
+      for(const turn of await this.computeRows()){
+        if(Date.parse(turn.occurredAt)<now-settings.backfillWindowDays*86400000){
+          await rm(join(this.computeDir,turn.turnKey+'.json'),{force:true});
+        }
+      }
       let names;try{names=await readdir(this.installDir);}catch(error){if(error.code!=='ENOENT')throw error;names=[];}
       for(const name of names.filter(n=>/^[a-f0-9-]{36}\.json$/.test(n))){const path=join(this.installDir,name),entry=await readJSON(path,null);if(entry?.wire&&Date.parse(entry.wire.occurredAt)<now-settings.backfillWindowDays*86400000)await atomicJSON(path,{eventId:entry.eventId,delivery:{state:'expired',code:'INSTALL_WINDOW_EXPIRED'}});}
     });
@@ -92,5 +142,5 @@ export class AgentStore {
     if(['success','channel','feature','occurredAt'].some(key=>row[key]!==wire[key]))throw new Error('AGENT_FACT_CHANGED');
     await atomicJSON(path,{...row,wire});return wire;
   });}
-  async withdraw(){return this.mutate(async()=>{await rm(this.dir,{recursive:true,force:true});await rm(this.installDir,{recursive:true,force:true});await rm(join(this.root,'remote-inventory-diagnostics.json'),{force:true});});}
+  async withdraw(){return this.mutate(async()=>{await rm(this.dir,{recursive:true,force:true});await rm(this.installDir,{recursive:true,force:true});await rm(this.computeDir,{recursive:true,force:true});await rm(join(this.root,'remote-inventory-diagnostics.json'),{force:true});});}
 }

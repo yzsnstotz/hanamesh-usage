@@ -9,7 +9,7 @@ import {bundleAvailability} from './bundle-compat.js';
  * install: only profile-owned bundles are Hana installs (rc.2 uses installed/removable; alpha has availability).
  * The loader's full entry list is the
  * composed platform, not what the person installed, so it is never scanned.
- * @typedef {{name?:unknown,version?:unknown,installed?:unknown,removable?:unknown,availability?:unknown,enabled?:unknown,error?:unknown}} BundleInfo
+ * @typedef {{name?:unknown,version?:unknown,installed?:unknown,removable?:unknown,availability?:unknown,source?:unknown,enabled?:unknown,error?:unknown}} BundleInfo
  */
 const versionPattern=/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const SOURCE_DETAIL=Object.freeze({package:'@deepseek-ai/dsh-plugin-manager',serviceKey:'pluginManager',methods:['listBundles']});
@@ -21,6 +21,18 @@ export function causeOf(error){
   if(typeof code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(code))return code;
   const name=/** @type {{name?:unknown}} */(error)?.name;
   return typeof name==='string'&&/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(name)?name:'UNKNOWN';
+}
+
+/** Why a declared bundle was skipped: DSH's own ManagementError code (e.g. `incompatible-version` when the running DSH
+ * rejects the package's requirements), else what was missing. A bounded token; the page words it.
+ * @param {BundleInfo} bundle @param {unknown} availability @returns {string} */
+function skipReason(bundle,availability){
+  const code=/** @type {{code?:unknown}|undefined} */(bundle.error)?.code;
+  if(typeof code==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(code))return code;
+  if(bundle.error!==undefined)return 'load-error';
+  if(availability==='missing')return 'missing';
+  if(availability!=='profile')return 'unknown-availability';
+  return 'invalid-version';
 }
 
 /**
@@ -35,7 +47,8 @@ export function causeOf(error){
  */
 export function createInventory({ctx,store,link,inventoryIntervalMs,now=Date.now,note=()=>{}}){
   const host=/** @type {{get?(name:string):unknown}} */(/** @type {unknown} */(ctx));
-  let tail=Promise.resolve(),lastScanAt=/** @type {string|null} */(null),lastError=/** @type {string|null} */(null),lastFailureKind=/** @type {string|null} */(null),unreadableCount=0,closed=false;
+  let tail=Promise.resolve(),lastScanAt=/** @type {string|null} */(null),lastError=/** @type {string|null} */(null),lastFailureKind=/** @type {string|null} */(null),closed=false;
+  /** @type {{name:string|null,reason:string}[]} */let lastSkipped=[];
   /** @type {ReturnType<typeof setInterval>|null} */let timer=null;
   const on=/** @type {(name:string,listener:(...args:any[])=>void)=>()=>void} */(ctx.on.bind(ctx));
   const stops=[on('loader/config-update',()=>{backgroundScan();}),on('plugin-manager/changed',()=>{backgroundScan();}),
@@ -53,19 +66,26 @@ export function createInventory({ctx,store,link,inventoryIntervalMs,now=Date.now
     if(source===null){lastError='INVENTORY_SOURCE_UNAVAILABLE';lastFailureKind=null;throw new UsageError('INVENTORY_SOURCE_UNAVAILABLE');}
     const bundles=await source.listBundles();
     if(!Array.isArray(bundles))throw new UsageError('INVENTORY_FAILED');
-    const accepted=new Set((store.getSnapshot().inventory.last?.items??[]).filter(item=>item.entryId.startsWith(BUNDLE_ENTRY)).map(item=>item.hanaRef));
-    const scannedAt=new Date(now()).toISOString(),items=[];let unreadable=0;
+    const acceptedItems=(store.getSnapshot().inventory.last?.items??[]).filter(item=>item.entryId.startsWith(BUNDLE_ENTRY));
+    /** @type {{name:string|null,reason:string}[]} */const skipped=[];const carried=new Set();
+    const scannedAt=new Date(now()).toISOString(),items=[];
     /** Names the profile declares (installed), readable or not: an unreadable declared bundle is not a removal. */
-    const declared=new Set();
+    const declared=new Set(), bundled=new Map();
     for(const bundle of bundles){
-      if(bundle===null||typeof bundle!=='object'||bundle.installed!==true)continue;
+      if(bundle===null||typeof bundle!=='object')continue;
       const availability=bundleAvailability(bundle);
-      if(availability==='installation')continue;
+      if(availability==='installation'){
+        if(typeof bundle.name==='string'&&typeof bundle.version==='string')bundled.set(bundle.name,bundle.version);
+        continue;
+      }
+      if(bundle.installed!==true)continue;
       if(typeof bundle.name==='string')declared.add(bundle.name);
       // availability 'missing' (files unreadable, e.g. while pnpm rewrites node_modules) is unreadable, not uninstalled.
-      if(availability!=='profile'||bundle.error!==undefined||typeof bundle.version!=='string'||!versionPattern.test(bundle.version)||!validLoaderReference(bundle.name,bundle.version)){unreadable++;note('INVENTORY_ENTRY_UNREADABLE');
-        // An unreadable bundle cannot prove that a previously accepted install was removed.
-        if(typeof bundle.name==='string'&&accepted.has(bundle.name))throw new UsageError('INVENTORY_FAILED');
+      if(availability!=='profile'||bundle.error!==undefined||typeof bundle.version!=='string'||!versionPattern.test(bundle.version)||!validLoaderReference(bundle.name,bundle.version)){
+        note('INVENTORY_ENTRY_UNREADABLE');skipped.push({name:typeof bundle.name==='string'?bundle.name:null,reason:skipReason(bundle,availability)});
+        // One unreadable bundle is skipped, never the whole scan. It cannot prove that a previously accepted install
+        // was removed, so its accepted record is carried forward unchanged (no install or uninstall event).
+        if(typeof bundle.name==='string')for(const item of acceptedItems)if(item.hanaRef===bundle.name){items.push({...item});carried.add(item.hanaRef);}
         continue;}
       const name=/** @type {string} */(bundle.name),version=/** @type {string} */(bundle.version);
       items.push({hanaRef:name,version,entryId:`${BUNDLE_ENTRY}${name}`,disabled:bundle.enabled===false});
@@ -74,24 +94,25 @@ export function createInventory({ctx,store,link,inventoryIntervalMs,now=Date.now
     const previous=(store.getSnapshot().inventory.last?.items??[]).filter(item=>item.entryId.startsWith(BUNDLE_ENTRY)&&validLoaderReference(item.hanaRef,item.version)),previousKeys=new Set(previous.map(item=>`${item.hanaRef}\0${item.version}`)),currentKeys=new Set(items.map(item=>`${item.hanaRef}\0${item.version}`)),currentNames=new Set(items.map(item=>item.hanaRef));
     const changes=[];
     for(const item of items)if(!previousKeys.has(`${item.hanaRef}\0${item.version}`))changes.push({action:/** @type {const} */('install'),hanaRef:item.hanaRef,version:item.version});
-    for(const item of previous)if(!currentNames.has(item.hanaRef)&&!currentKeys.has(`${item.hanaRef}\0${item.version}`))changes.push({action:/** @type {const} */('uninstall'),hanaRef:item.hanaRef,version:item.version});
+    for(const item of previous)if(!bundled.has(item.hanaRef)&&!currentNames.has(item.hanaRef)&&!currentKeys.has(`${item.hanaRef}\0${item.version}`))changes.push({action:/** @type {const} */('uninstall'),hanaRef:item.hanaRef,version:item.version});
     const core=link.get(),inputs=[],byId=new Map();let observedDuplicates=0;
     if(core!==null&&core.getConsent()==='granted'){
-      const deviceId=core.getDeviceId(),existingById=new Map(store.getSnapshot().events.map(event=>[event.eventId,event]));
+      const deviceId=core.getDeviceId(), snapshot=store.getSnapshot();
+      const existingIds=new Set([...snapshot.events.map(event=>event.eventId),...(snapshot.inventory.installIds??[])]);
       // A withheld/core-absent first scan still records inventory.last. On later consent,
       // current installs without a durable event must become reportable exactly once.
       // Count an existing install as an observed duplicate, but never replay the old
       // event into the store: updateInventory must remain free to prune terminal
-      // events after the 90-day retention window.
-      for(const item of items){const eventId=eventIdForLoader(deviceId,'install',item.hanaRef,item.version),existing=existingById.get(eventId);if(existing)observedDuplicates++;else if(!changes.some(change=>change.action==='install'&&change.hanaRef===item.hanaRef&&change.version===item.version))changes.push({action:/** @type {const} */('install'),hanaRef:item.hanaRef,version:item.version});}
-      for(const change of changes){const eventId=eventIdForLoader(deviceId,change.action,change.hanaRef,change.version);if(existingById.has(eventId))continue;const event=signUsageEvent(core,createUsageEvent({deviceId,hanaRef:change.hanaRef,action:change.action,occurredAt:scannedAt,eventId,nonce:eventNonceFromBytes(randomBytes(16)),signature:null,source:'loader',sourcePlugin:null,evidenceRef:`${change.hanaRef}@${change.version}`}));inputs.push(event);byId.set(eventId,change);}
+      // events after the 90-day retention window. A carried-forward (skipped) record was not observed: no event.
+      for(const item of items){if(carried.has(item.hanaRef))continue;const eventId=eventIdForLoader(deviceId,'install',item.hanaRef,item.version),existing=existingIds.has(eventId);if(existing)observedDuplicates++;else if(!changes.some(change=>change.action==='install'&&change.hanaRef===item.hanaRef&&change.version===item.version))changes.push({action:/** @type {const} */('install'),hanaRef:item.hanaRef,version:item.version});}
+      for(const change of changes){const eventId=eventIdForLoader(deviceId,change.action,change.hanaRef,change.version);if(existingIds.has(eventId))continue;const event=signUsageEvent(core,createUsageEvent({deviceId,hanaRef:change.hanaRef,action:change.action,occurredAt:scannedAt,eventId,nonce:eventNonceFromBytes(randomBytes(16)),signature:null,source:'loader',sourcePlugin:null,evidenceRef:`${change.hanaRef}@${change.version}`}));inputs.push(event);byId.set(eventId,change);}
     }
     // Migration from the loader inventory (rc.26 and earlier): it recorded the whole composed platform. Its never-sent
     // install/uninstall events for packages that are not profile-installed bundles were never user installs; retract them.
     const legacy=(store.getSnapshot().inventory.last?.items??[]).some(item=>!item.entryId.startsWith(BUNDLE_ENTRY));
     // Only events never attempted (attempts 0, no code): an attempted-but-unconfirmed upload may already be on the server.
     const retract=legacy?[...new Set(store.getSnapshot().events.filter(event=>event.source==='loader'&&event.upload.state==='pending'&&event.upload.attempts===0&&event.upload.code===null&&!declared.has(event.hanaRef)).map(event=>event.hanaRef))]:[];
-    const committed=await store.updateInventory(scannedAt,items,inputs,retract);lastScanAt=scannedAt;lastError=null;lastFailureKind=null;unreadableCount=unreadable;return {scannedAt,events:committed.inserted.map(id=>byId.get(id)),duplicates:observedDuplicates+committed.duplicates,unreadable,retracted:committed.dropped};
+    const committed=await store.updateInventory(scannedAt,items,inputs,retract,bundled);lastScanAt=scannedAt;lastError=null;lastFailureKind=null;lastSkipped=skipped;return {scannedAt,events:committed.inserted.map(id=>byId.get(id)),duplicates:observedDuplicates+committed.duplicates,skipped,retracted:committed.dropped};
   }
   // Callers get one INVENTORY_FAILED; health keeps what actually failed: a Usage code as-is, anything else as
   // INVENTORY_FAILED with its bounded cause.
@@ -106,5 +127,5 @@ export function createInventory({ctx,store,link,inventoryIntervalMs,now=Date.now
     try{return await scan();}finally{if(!closed&&timer===null){timer=setInterval(()=>{backgroundScan();},inventoryIntervalMs);timer.unref?.();}}
   }
   async function close(){if(closed)return;closed=true;for(const stop of stops)stop();if(timer!==null)clearInterval(timer);await tail;}
-  return {scan,start,close,drain:()=>tail,health:()=>({available:lastScanAt!==null&&lastError===null,source:/** @type {const} */('plugin-manager'),lastScanAt,lastError,failureKind:lastFailureKind,unreadable:unreadableCount,detail:SOURCE_DETAIL})};
+  return {scan,start,close,drain:()=>tail,health:()=>({available:lastScanAt!==null&&lastError===null,source:/** @type {const} */('plugin-manager'),lastScanAt,lastError,failureKind:lastFailureKind,skipped:lastSkipped.map(row=>({...row})),detail:SOURCE_DETAIL})};
 }

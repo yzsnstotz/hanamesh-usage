@@ -1,4 +1,4 @@
-# HanaMesh Agent 0.2.9
+# HanaMesh Agent 0.3.0
 
 通过Claude Code或Codex原生插件市场安装。Codex须本人先Trust hooks。安装后默认在本机记录插件调用；固定Node运行时后台准备期间，只暂存最小插件调用标识、原时间和成败，就绪后处理，不丢弃这段调用。不会保存对话、原始命令、工具输入输出正文或凭据。
 
@@ -8,6 +8,22 @@ Codex远程插件按宿主的remote_plugin_id识别，任何版本均可归属�
 
 Runtime包来自Node官方固定SHA，这是运行时完整性校验，与插件身份/版本无关。普通服务地址为api.hanamesh.com、market.hanamesh.com；测试与维护环境须完整显式覆盖。新证据/日志/tgz/proof只放HanaMesh docs的证据目录或R2 relay，产品仓库只留SHA和链接。
 
-Agent 0.2.9 extends the same automatic preparation and local-only-before-website-consent behavior to macOS/Linux/Windows arm64/x64. POSIX uses the Perl readiness bridge; Windows uses native PowerShell and an OS file lease, with no Windows Perl dependency. Claude hooks and MCP use official Git Bash on Windows; Codex hooks use commandWindows.
+Agent 0.3.0 extends the same automatic preparation and local-only-before-website-consent behavior to macOS/Linux/Windows arm64/x64. POSIX uses the Perl readiness bridge; Windows uses native PowerShell and an OS file lease, with no Windows Perl dependency. Claude hooks and MCP use official Git Bash on Windows; Codex hooks use commandWindows.
 
 Windows uses built-in Windows PowerShell 5.1 (`powershell.exe`); no PowerShell 7 installation is required. The fixed .NET Framework helper detects the native OS ISA through IsWow64Process2 even when Git Bash or the shell is emulated. Git for Windows is used by the declared Claude hooks and both MCP commands (待追认 as a package prerequisite).
+
+## Local shortcuts
+
+| Workflow | Claude Code | Codex |
+| --- | --- | --- |
+| Current device, reports and 30-day contributions | `/hanamesh:hanamesh` | `$hanamesh` |
+| Search the plugin directory | `/hanamesh:hanamesh-search` | `$hanamesh-search` |
+| View points | `/hanamesh:hanamesh-points` | `$hanamesh-points` |
+
+Claude Code displays the unqualified names when the installed host supports short names and they are available. Codex also exposes the skills through its skill picker. The same local tools are available in supported desktop hosts. Installation links describe commands for the current host, and binding still uses the existing website confirmation.
+
+Local unlink stops collection and clears the device credential after the existing Usage withdrawal is confirmed. The tool then returns a link to the website’s Account and Devices page, where the device and usage withdrawal status remain visible. An unconfirmed withdrawal leaves collection off and retains the credential for the existing withdrawal flow.
+
+### 本机算力记录
+
+网站同意且绑定后，后台从已识别插件调用关联的 Claude Code 或 Codex 本机会话中解析 usage 数字字段，并读取必要的回合、工具和模型标识用于归属与去重。会话路径只保留本机。对话内容、文件、工具参数与结果不会被复制到使用记录或上传。纯聊天不产生算力记录。每个算力事件关联已确认接收的同回合插件使用，仍由现有 Core 能力签名；撤回时一并清理。

@@ -21,5 +21,31 @@ test('packed suite includes Core CLI import closure and byte anchored component 
  const receipt=JSON.parse(await readFile(join(out,'suite-receipt.json')));assert.equal(receipt.identityKind,'composite-artifact');assert.equal(receipt.plugin.name,'hanamesh');assert.equal(receipt.components.core.tarballSha256,sha(await readFile(tar)));assert.match(receipt.components.usage.sourceRevision,/^[a-f0-9]{40}$/);assert.equal(receipt.payloadSha256,sha(JSON.stringify(receipt.files)));
  for(const file of receipt.files)assert.equal(sha(await readFile(join(out,file.path))),file.sha256);
  assert.equal(await readFile(join(out,'runtime/core/lib/suite/facts.js'),'utf8'),'// fixture-suite/facts');assert.ok(receipt.files.some(f=>f.path==='lib/agent/project.mjs'));
+ for(const path of ['src/core/compute.ts','src/core/compute-event.ts','src/core/privacy.ts']){
+   assert.equal(receipt.components.usage.sourceFiles.find(file=>file.path===path)?.sha256,sha(await readFile(path)));
+ }
+ const computation=spawnSync(process.execPath,['--input-type=module','-e',
+   `const {transcriptLocator}=await import(${JSON.stringify(pathToFileURL(join(out,'lib/agent/transcript.mjs')).href)});
+     if(transcriptLocator({session_id:'fixture'},'codex')!==null)process.exit(1);`],{encoding:'utf8'});
+ assert.equal(computation.status,0,computation.stderr);
  assert.notEqual(spawnSync(process.execPath,['tools/package-agent.mjs',tar,out],{encoding:'utf8'}).status,0,'existing output must not be merged or deleted');
+});
+
+test('Core 0.6.0 must expose local device unlink before Agent packaging', async t => {
+  const root = await agentHome(t, 'hm-suite-core-unlink-');
+  await mkdir(join(root, 'package/lib'), {recursive: true});
+  await writeFile(join(root, 'package/package.json'), JSON.stringify({
+    name: '@hanamesh/core',
+    version: '0.6.0',
+    type: 'module',
+  }));
+  await writeFile(join(root, 'package/lib/agent-cli.js'),
+    'console.log(JSON.stringify({result: {agentProtocolVersion: 2, canForgetDevice: false}}));\n');
+  const archive = join(root, 'core.tgz');
+  const tar = process.platform === 'win32' ? join(process.env.SystemRoot, 'System32/tar.exe') : '/usr/bin/tar';
+  assert.equal(spawnSync(tar, ['-czf', archive, '-C', root, 'package']).status, 0);
+
+  const result = spawnSync(process.execPath, ['tools/package-agent.mjs', archive, join(root, 'suite')], {encoding: 'utf8'});
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /CORE_AGENT_LOCAL_UNLINK_REQUIRED/);
 });

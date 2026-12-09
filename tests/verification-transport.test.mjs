@@ -6,7 +6,7 @@ const base='/api/hanamesh/usage/verification';
 const fact={hanaRef:'fixture.ordinary',action:'use',sourcePlugin:'@hanamesh/dsh-app-host',idempotencyKey:'use:source-operation-1',occurredAt:'2026-10-15T00:00:00.007Z',sourceHanaRef:'fixture.origin',targetRef:'registered-app-1',receipt:{providerId:'fixture',model:null,count:1}};
 function host({verification=false,throwCode=null}={}){
   const routes=new Map(),disposers=[],calls=[];
-  const health={pending:0,recoveryComplete:true,failures:{},consent:'granted',core:'present',deviceId:'If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk',outbox:{state:'offline',pending:1,sent:0,duplicate:0,rejected:0,lastUploadAt:null,nextAttemptAt:null,lastError:null},withdrawal:{requestedAt:'2026-10-15T00:00:01.007Z',deviceId:'If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk',state:'offline',attempts:1,deletedEvents:null,lastError:null},inventory:{available:false,source:'none',lastScanAt:null,lastError:null,failureKind:null,unreadable:0,detail:null},filtered:{commands:0,pages:0}};
+  const health={pending:0,recoveryComplete:true,failures:{},consent:'granted',core:'present',deviceId:'If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk',outbox:{state:'offline',pending:1,sent:0,duplicate:0,rejected:0,lastUploadAt:null,nextAttemptAt:null,lastError:null},withdrawal:{requestedAt:'2026-10-15T00:00:01.007Z',deviceId:'If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk',state:'offline',attempts:1,deletedEvents:null,lastError:null},inventory:{available:false,source:'none',lastScanAt:null,lastError:null,failureKind:null,skipped:[],detail:null},filtered:{commands:0,pages:0}};
   const recordResult={disposition:'rejected',code:'FACT_TIME_UNAVAILABLE'};
   const observed={state:'processed',code:null,through:7,events:[{eventId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',delivery:'unconfirmed',code:'USAGE_STORAGE_UNAVAILABLE'}],health};
   const api={record:async input=>{calls.push({call:'record',input});if(throwCode)throw Object.assign(new Error('RAW_PRIVATE_ERROR_MUST_NOT_LEAK'),{code:throwCode});return recordResult;},health:()=>{calls.push({call:'health'});return health;},observeCollection:async()=>{calls.push({call:'observeCollection'});return observed;}};
@@ -17,7 +17,23 @@ function host({verification=false,throwCode=null}={}){
 }
 function enabled(h){assert(h.routes.has(base),'test-only capability route is missing');assert(h.routes.has(`${base}/call`),'editable three-call bridge is missing');}
 test('USAGE02-V1 default production transport has no verification capability or callable bridge',async()=>{
-  const h=host();try{assert.equal(h.routes.size,9);assert.equal((await h.request(base)).status,404);assert.equal((await h.request(`${base}/call`,{method:'POST',body:{call:'record',input:fact,verification:true}})).status,404);assert.equal(h.calls.length,0);}finally{h.close();}
+  const h=host();
+  const root='/api/hanamesh/usage';
+  try{
+    assert.deepEqual([...h.routes].map(([path,route])=>[path,route.methods]),[
+      [root,['GET']],
+      [`${root}/view`,['GET']],
+      [`${root}/export`,['POST']],
+      [`${root}/health`,['GET']],
+      [`${root}/events`,['GET']],
+      [`${root}/panel`,['GET']],
+      [`${root}/panel/remote`,['GET']],
+      [`${root}/panel/contributions`,['GET']],
+    ]);
+    assert.equal((await h.request(base)).status,404);
+    assert.equal((await h.request(`${base}/call`,{method:'POST',body:{call:'record',input:fact,verification:true}})).status,404);
+    assert.equal(h.calls.length,0);
+  }finally{h.close();}
 });
 test('USAGE02-V2 enabled routes stay in the existing authenticated Connection registry and release completely',async()=>{
   const h=host({verification:true});try{enabled(h);assert.deepEqual(h.routes.get(base).methods,['GET']);assert.deepEqual(h.routes.get(`${base}/call`).methods,['POST']);assert.equal(h.routes.get(`${base}/call`).requestBody,'buffered');const response=await h.request(base);assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');assert.deepEqual(await response.json(),{enabled:true,calls:['record','health','observeCollection'],deviceId:h.health.deviceId});}finally{h.close();}assert.equal(h.routes.size,0);
