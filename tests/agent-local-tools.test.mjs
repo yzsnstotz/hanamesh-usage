@@ -97,6 +97,7 @@ test('directory projects public cards and builds install commands only from the 
     if (url.origin === website && url.pathname === '/api/v1/agent-plugins/hana-a') return Response.json({schemaVersion:1,plugins:[
       {channel:'claude',pluginName:'example',pluginId:'example@public',installation:{marketplaceUrl:'https://example.test/catalog'}},
       {channel:'codex',pluginName:'example',pluginId:'example@public',installation:{marketplaceUrl:'https://example.test/codex'}},
+      {channel:'antigravity',pluginName:'example',pluginId:'example@public',installation:{marketplaceUrl:'https://example.test/agy'}},
     ]});
     if (url.pathname === '/v1/indexer/discovery/hanas/hana-a') return Response.json({
       hanaId:'hana-a',rating:{total:8.2,dimensions:{usefulness:{score:9}}},tokenPrice:'private-to-this-view',
@@ -114,6 +115,9 @@ test('directory projects public cards and builds install commands only from the 
   assert.equal(value.usage.uses30d,5);
   assert.equal(value.score.dimensions.usefulness,9);
   assert.equal(Object.hasOwn(value,'tokenPrice'),false);
+  // Antigravity has no published install contract yet: no command is guessed (never a codex command).
+  const agy = await callTool({...r,host:{channel:'antigravity'}},'hanamesh_plugin',{hanaId:'hana-a'});
+  assert.deepEqual(agy.installCommands,[]);
 });
 
 test('unlink requires confirmation, preserves the credential until a committed withdrawal, then returns the website', async t => {
