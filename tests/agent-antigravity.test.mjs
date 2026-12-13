@@ -124,7 +124,7 @@ test('a Stop-closed window sums its generations once; input is already uncached,
 
 test('Antigravity sender signs use, install and compute with the antigravity channel and never the conversation id',async t=>{
   const agent = await agentHome(t, 'agy-agent-'), home = await agentHome(t, 'agy-host-');
-  await conversation(home, [gen({seconds:3, input:11, output:4, read:2, id:'r1'})]);
+  await conversation(home, [gen({seconds:3, input:11, output:4, read:2, id:'PRIVATE_RESPONSE_ID'})]);
   const store = new AgentStore(agent);
   const locator = transcriptLocator({session_id:cid}, 'antigravity');
   assert.equal(await store.antigravityBoundary(locator.sessionKey), null);
@@ -157,7 +157,7 @@ test('Antigravity sender signs use, install and compute with the antigravity cha
   const compute = posted[2].compute;
   assert.equal(compute.provider, 'gemini'); assert.equal(compute.model, 'gemini-3.8-flash');
   assert.equal(compute.inputTokens.value, 11); assert.equal(compute.cacheReadTokens.value, 2); assert.equal(compute.outputTokens.value, 4);
-  assert.doesNotMatch(JSON.stringify(posted), /30000000-0000-4000-8000-000000000003|r1/);
+  assert.doesNotMatch(JSON.stringify(posted), /30000000-0000-4000-8000-000000000003|PRIVATE_RESPONSE_ID/);
   await store.withdraw();
   assert.equal(await store.antigravityBoundary(locator.sessionKey), null);
 });
