@@ -60,7 +60,8 @@ test('Node-free Antigravity: camelCase Pre/Post are retained, replies are the do
  assert.deepEqual(JSON.parse(agy('PreToolUse','run_command',{CommandLine:'ls'}).stdout),{decision:'allow'});      // unrelated tool: not retained
  const pending=await f.pending();assert.equal(pending.length,2);assert.equal(pending[0].factId,sha(JSON.stringify(['antigravity','PRIVATE_SESSION','original-call'])));
  assert.doesNotMatch(JSON.stringify(pending),/PRIVATE_|password/);assert.equal(pending.find(p=>p.event==='PostToolUse').success,true);
- const key=sha(JSON.stringify(['antigravity','PRIVATE_SESSION'])),boundary=join(f.agent,'stops',key+'.json');
+  // Node's transcriptLocator lower-cases the id; the Node-free launcher must hash the same key.
+ const key=sha(JSON.stringify(['antigravity','private_session'])),boundary=join(f.agent,'stops',key+'.json');
  await mkdir(join(f.agent,'stops'),{recursive:true});await writeFile(boundary,JSON.stringify({at:new Date().toISOString()}));
  const stop=f.hook('Stop',{},JSON.stringify({hookEventName:'Stop',conversationId:'PRIVATE_SESSION',executionNum:1,fullyIdle:true}));
  assert.deepEqual(JSON.parse(stop.stdout),{});assert.deepEqual(await readdir(join(f.agent,'stops')),[]);

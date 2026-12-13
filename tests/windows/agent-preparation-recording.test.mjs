@@ -28,7 +28,7 @@ test('native Antigravity preparing: camelCase Pre/Post retained, documented no-o
  assert.deepEqual(await agy('PostToolUse',call('mcp_target_probe_echo',{password:'PRIVATE_INPUT'},{result:'PRIVATE_OUTPUT'})),{});
  assert.deepEqual(await agy('PreToolUse',call('run_command',{CommandLine:'dir'})),{decision:'allow'});
  const pending=await f.pending();assert.equal(pending.length,2);assert.equal(pending[0].factId,sha(JSON.stringify(['antigravity','PRIVATE_SESSION','original-call'])));assert.doesNotMatch(JSON.stringify(pending),/PRIVATE_|password/);
- const stops=join(f.agent,'stops');await mkdir(stops,{recursive:true});await writeFile(join(stops,sha(JSON.stringify(['antigravity','PRIVATE_SESSION']))+'.json'),JSON.stringify({at:new Date().toISOString()}));
+ const stops=join(f.agent,'stops');await mkdir(stops,{recursive:true});await writeFile(join(stops,sha(JSON.stringify(['antigravity','private_session']))+'.json'),JSON.stringify({at:new Date().toISOString()}));
  assert.deepEqual(await agy('Stop',{executionNum:1,fullyIdle:true}),{});assert.deepEqual(await readdir(stops),[]);
  await release();await f.publish();assert.deepEqual(await agy('PreToolUse',call('run_command',{CommandLine:'dir'})),{decision:'allow'});
  const files=await readdir(join(f.agent,'events'));assert.equal(files.length,1);const row=JSON.parse(await readFile(join(f.agent,'events',files[0])));assert.equal(row.channel,'antigravity');assert.equal(row.feature,'mcp:echo');assert.equal(row.success,true);assert.doesNotMatch(JSON.stringify(row),/PRIVATE_|password/);

@@ -87,6 +87,7 @@ retain_preparing_hook();
 my $is_session=$action eq 'hook'&&grep {$ARGV[$_] eq '--event'&&($ARGV[$_+1]//'') eq 'SessionStart'} 0..$#ARGV;
 my $session;my $agy_conversation;
 # Antigravity Stop while Node is not ready: the turn boundary cannot be recorded, so the next turn's start becomes unknown.
+# The boundary key lower-cases the id like Node's transcriptLocator.
 if($action eq 'hook'&&host_channel() eq 'antigravity'&&grep {$ARGV[$_] eq '--event'&&($ARGV[$_+1]//'') eq 'Stop'} 0..$#ARGV){my $raw;{local $/;$raw=<STDIN>;}my $v=native_payload(eval{$json->decode($raw//'')});$agy_conversation=$v->{session_id} if ref($v) eq 'HASH';}
 if($is_session){
  # Only SessionStart control metadata, never a tool hook payload. Retain only a digest.
@@ -143,7 +144,7 @@ if(flock($lock,LOCK_EX|LOCK_NB)){
 close $lock;
 sub emit_notice {my $s=public_state();print $json->encode({systemMessage=>$s->{runtime}{message}})."\n";}
 if($action eq 'hook'&&host_channel() eq 'antigravity'){
- if(defined($agy_conversation)&&!ref($agy_conversation)&&length($agy_conversation)){my $home=$ENV{HANAMESH_AGENT_HOME}//"$shared/agent/usage";unlink("$home/stops/".sha256_hex($json->encode(['antigravity',$agy_conversation])).'.json');}
+ if(defined($agy_conversation)&&!ref($agy_conversation)&&length($agy_conversation)){my $home=$ENV{HANAMESH_AGENT_HOME}//"$shared/agent/usage";unlink("$home/stops/".sha256_hex($json->encode(['antigravity',lc($agy_conversation)])).'.json');}
  # Documented no-op replies (https://antigravity.google/docs/hooks/): PreToolUse requires a decision; others return {}. No preparation notice enters the conversation.
  my $pre=grep {$ARGV[$_] eq '--event'&&($ARGV[$_+1]//'') eq 'PreToolUse'} 0..$#ARGV;print $json->encode($pre?{decision=>'allow'}:{})."\n";exit 0;
 }

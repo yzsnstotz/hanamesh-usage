@@ -346,7 +346,7 @@ try {
   if($Action -eq 'hook' -and $channel -eq 'antigravity'){
     # SessionStart/Stop while Node is not ready: the turn boundary cannot be recorded, so the next turn's start becomes unknown.
     if($event -in @('SessionStart','Stop') -and $payload.session_id -is [string] -and $payload.session_id.Length -gt 0){
-      $boundary=Join-Path $agentHome ('stops/'+(Hash-Text (ConvertTo-HanaMeshCallIdentity @('antigravity',$payload.session_id)))+'.json')
+      $boundary=Join-Path $agentHome ('stops/'+(Hash-Text (ConvertTo-HanaMeshCallIdentity @('antigravity',$payload.session_id.ToLowerInvariant())))+'.json')
       if(Test-Path -LiteralPath $boundary){[IO.File]::Delete($boundary)}
     }
     # Documented no-op replies (https://antigravity.google/docs/hooks/): PreToolUse requires a decision; others return {}.
