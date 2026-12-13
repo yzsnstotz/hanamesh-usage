@@ -1,7 +1,7 @@
 import {constants} from 'node:fs';
 import {open, readdir, realpath} from 'node:fs/promises';
 import {basename, isAbsolute, join, relative, sep} from 'node:path';
-import {computeKey, computeRouteId, sumComputeUsage, tokenCount} from '../core/compute.js';
+import {computeKey, computeRouteId, knownSum, sumComputeUsage, tokenCount} from '../core/compute.js';
 import {sqlite} from './sqlite.mjs';
 
 /** Antigravity hook stdin (https://antigravity.google/docs/hooks/): camelCase fields, one toolCall per tool event.
@@ -259,7 +259,10 @@ export async function readAntigravityTurns(home, locator, wanted) {
     if (!inside.length) continue;
     const usages = inside.map(({usage, model}) => model && {...model, inputTokens:tokenCount(usage.inputTokens), outputTokens:tokenCount(usage.outputTokens),
       reasoningTokens:tokenCount(usage.reasoningTokens), cacheReadTokens:tokenCount(usage.cacheReadTokens),
-      cacheWriteTokens:tokenCount(usage.cacheWriteTokens), cacheWrite5mTokens:null, cacheWrite1hTokens:null});
+      cacheWriteTokens:tokenCount(usage.cacheWriteTokens), cacheWrite5mTokens:null, cacheWrite1hTokens:null,
+      // Antigravity #2 excludes cached input and #5 is the cached part (ccusage parser/proto.rs); Gemini's prompt length is
+      // promptTokenCount, which "includes cachedContentTokenCount" (https://ai.google.dev/api/generate-content#UsageMetadata).
+      promptTokens:knownSum(usage.inputTokens, usage.cacheReadTokens)});
     // An unpriced or mixed-model turn is not reported (Claude/Codex rule: never merge tariffs).
     const compute = usages.every(Boolean) ? sumComputeUsage(usages) : null;
     const callKeys = inside.map(event => computeKey('antigravity', locator.sessionKey, [...event.identities].sort()[0] ?? event.anonymous));

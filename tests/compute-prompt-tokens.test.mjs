@@ -4,16 +4,17 @@ import {mkdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {agentHome} from './fixtures/agent.mjs';
-import {sumComputeUsage,splitComputeUsage,requestPromptTokens,computeKey} from '../lib/core/compute.js';
+import {sumComputeUsage,splitComputeUsage,knownSum,computeKey} from '../lib/core/compute.js';
 import {computeEventForTurn,computeSigningJSON,validUsageCompute} from '../lib/core/compute-event.js';
 import {computeForTerminal} from '../lib/core/project.js';
 import {transcriptLocator,readComputeTurns} from '../lib/agent/transcript.mjs';
 
-// C-USAGE 0.38 compute.promptTokens; orchestration 12-13: the smallest single-request prompt (uncached input + cache
-// read + cache write) among the counted requests, never divided or summed, omitted when any request is unmeasured.
+// C-USAGE 0.38 compute.promptTokens; orchestration 12-13: the smallest single-request prompt among the counted requests
+// (each request's length in its provider's native definition), never divided or summed, omitted when any is unmeasured.
 const line = 200000;
 const call = (input, read, write, extra = {}) => ({provider:'anthropic', model:'claude-fixture', calls:1, inputTokens:input, outputTokens:10,
-  reasoningTokens:null, cacheReadTokens:read, cacheWriteTokens:write, cacheWrite5mTokens:null, cacheWrite1hTokens:null, ...extra});
+  reasoningTokens:null, cacheReadTokens:read, cacheWriteTokens:write, cacheWrite5mTokens:null, cacheWrite1hTokens:null,
+  promptTokens:knownSum(input, read, write), ...extra});
 const use = {deviceId:'If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk', hanaRef:'aaa', eventId:'11111111-2222-4333-8444-555555555555',
   nonce:'g11111111-1111-4111-8111-111111111111.n0', channel:'claude', feature:'mcp:probe', success:true};
 const event = usage => computeEventForTurn(use, 'turn', '2026-12-13T00:00:00.000Z', usage);
@@ -40,7 +41,7 @@ test('a request without per-request cache counts: promptTokens is omitted and th
   assert.doesNotMatch(signed, /promptTokens/);
   // Same bytes as the same event built without any prompt measurement.
   assert.equal(signed, computeSigningJSON(event({...total, promptTokens:undefined})));
-  assert.equal(requestPromptTokens(call(1, null, 0)), null);
+  assert.equal(knownSum(1, null, 0), null); assert.equal(knownSum(1, undefined), null); assert.equal(knownSum(1, 2), 3);
 });
 
 test('splitting a turn across plugins neither divides nor sums promptTokens; it is signed right after reasoningTokens',()=>{
@@ -89,12 +90,15 @@ const codexTurn = async (t, extra) => {
   const locator = transcriptLocator({session_id:sid, turn_id:tid}, 'codex');
   return (await readComputeTurns(home, 'codex', locator, new Set([locator.turnKey])))[0];
 };
-test('Codex: each token_count is one request; without a reported cache write the prompt is unmeasured and omitted',async t=>{
-  assert.equal((await codexTurn(t, {})).compute.promptTokens, null);
-  assert.equal((await codexTurn(t, {cache_write_input_tokens:0})).compute.promptTokens, 230000);   // input already includes cached
+test('Codex: the prompt is input_tokens, which already includes cached tokens; a missing cache write is not "unmeasured"',async t=>{
+  for (const extra of [{}, {cache_write_input_tokens:0}]) {
+    const {compute} = await codexTurn(t, extra);
+    assert.equal(compute.promptTokens, 230000);             // not 230000 + 200000 cached
+    assert.equal(compute.inputTokens + compute.cacheReadTokens, 470000);
+  }
 });
 
-test('Antigravity: each generation is one request; prompt = uncached input + cache read + cache write',async t=>{
+test('Antigravity: each generation is one request; prompt = uncached input + cached input',async t=>{
   const home = await agentHome(t, 'prompt-agy-'), cid = '30000000-0000-4000-8000-000000000003', base = Math.floor(Date.parse('2026-12-13T00:00:00.000Z') / 1000);
   const varint = n => { const out = []; let v = BigInt(n); do { let b = Number(v & 0x7fn); v >>= 7n; if (v) b |= 0x80; out.push(b); } while (v); return Buffer.from(out); };
   const num = (f, v) => Buffer.concat([varint(f << 3), varint(v)]);
