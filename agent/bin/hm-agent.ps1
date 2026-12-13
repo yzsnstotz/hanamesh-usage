@@ -269,10 +269,11 @@ try {
   if (!$channel -and $plugin.Replace('\','/') -match '/\.gemini/config/plugins/') { $channel='antigravity' }
   if (!$channel) { $channel=if (($plugin.Replace('\','/') -match '/\.codex/plugins/cache/') -or ($env:CODEX_HOME -and ($plugin+ [IO.Path]::DirectorySeparatorChar).StartsWith(($env:CODEX_HOME.TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase))) {'codex'} else {'claude'} }
   # Antigravity hooks send camelCase fields with one toolCall (https://antigravity.google/docs/hooks/).
+  # windows-primitives.ps1 ConvertFrom-Json returns Hashtables: test keys with ContainsKey, not PSObject properties.
   if ($channel -eq 'antigravity' -and $payload) {
     $failed=$null -ne $payload.error -and $payload.error -ne ''
     $native=[ordered]@{hook_event_name=$payload.hookEventName;session_id=$payload.conversationId;tool_call_id=$payload.toolCall.id;tool_name=$payload.toolCall.name;tool_input=$(if($payload.toolCall.args){$payload.toolCall.args}else{[pscustomobject]@{}})}
-    if ($payload.hookEventName -eq 'PostToolUse') { $native.tool_response=[pscustomobject]@{failed=$failed;completed=($failed -or ($payload.PSObject.Properties.Name -contains 'result'))} }
+    if ($payload.hookEventName -eq 'PostToolUse') { $native.tool_response=[pscustomobject]@{failed=$failed;completed=($failed -or $payload.ContainsKey('result'))} }
     $payload=[pscustomobject]$native
   }
   if ($Action -eq 'hook' -and $event -in @('PreToolUse','PostToolUse','PostToolUseFailure') -and $payload -and !(Test-Path -LiteralPath (Join-Path $agentHome 'withdrawal.json'))) {
