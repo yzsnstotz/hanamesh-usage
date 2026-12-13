@@ -70,10 +70,10 @@ test('Claude: each message/request pair is one request; prompt = input + cache r
     line({type:'user', uuid:'prompt', seconds:0, blocks:'x'}),
     line({uuid:'a', seconds:1, requestId:'r1', counts:{input_tokens:10, output_tokens:1, cache_read_input_tokens:205000, cache_creation_input_tokens:20}, blocks:[{type:'tool_use', id:'tool'}]}),
     {type:'user', uuid:'res', sessionId:sid, timestamp:at(2), sourceToolAssistantUUID:'a', message:{content:[{type:'tool_result'}]}},
-    line({uuid:'b', seconds:3, requestId:'r2', counts:{input_tokens:5, output_tokens:1, cache_read_input_tokens:1000, cache_creation_input_tokens:0}, blocks:[{type:'text', text:'x'}]}),
+    line({uuid:'b', seconds:3, requestId:'r2', counts:{input_tokens:5, output_tokens:1, cache_read_input_tokens:1000, cache_creation_input_tokens:7}, blocks:[{type:'text', text:'x'}]}),
   ]));
   const [turn] = await readComputeTurns(home, 'claude', locator, new Map([[computeKey('claude', sid, 'tool'), {occurredAt:at(1)}]]), at(5));
-  assert.equal(turn.compute.promptTokens, 1005);
+  assert.equal(turn.compute.promptTokens, 1012);            // cache_creation counts in Claude's prompt length
 });
 
 const codexTurn = async (t, extra) => {
@@ -103,16 +103,17 @@ test('Antigravity: each generation is one request; prompt = uncached input + cac
   const varint = n => { const out = []; let v = BigInt(n); do { let b = Number(v & 0x7fn); v >>= 7n; if (v) b |= 0x80; out.push(b); } while (v); return Buffer.from(out); };
   const num = (f, v) => Buffer.concat([varint(f << 3), varint(v)]);
   const msg = (f, ...parts) => { const body = Buffer.concat(parts.map(p => typeof p === 'string' ? Buffer.from(p) : p)); return Buffer.concat([varint(f << 3 | 2), varint(body.length), body]); };
-  const gen = (s, input, read, id) => msg(1, msg(4, num(2, input), num(3, 1), num(5, read), num(10, 1), msg(11, id)), msg(9, msg(4, num(1, base + s))), msg(21, 'Gemini 3.8 Flash'));
+  const gen = (s, input, read, id, write = 0) => msg(1, msg(4, num(2, input), num(3, 1), num(4, write), num(5, read), num(10, 1), msg(11, id)), msg(9, msg(4, num(1, base + s))), msg(21, 'Gemini 3.8 Flash'));
   const dir = join(home, 'antigravity-cli', 'conversations');
   await mkdir(dir, {recursive:true});
   const db = new DatabaseSync(join(dir, cid + '.db'));
   db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)');
-  [gen(3, 100, 250000, 'one'), gen(4, 50, 210000, 'two')].forEach((row, idx) => db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(idx, row));
+  [gen(3, 100, 250000, 'one'), gen(4, 50, 210000, 'two', 900)].forEach((row, idx) => db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(idx, row));
   db.close();
   const locator = transcriptLocator({session_id:cid}, 'antigravity'), stamp = s => new Date((base + s) * 1000).toISOString();
   const [turn] = await readComputeTurns(home, 'antigravity', locator, new Map([['a'.repeat(64), {occurredAt:stamp(3), transcript:{...locator, startedAfter:stamp(2), stoppedAt:stamp(6)}}]]));
-  assert.equal(turn.compute.promptTokens, 210050);
+  assert.equal(turn.compute.promptTokens, 210050);          // #4 cache write is not part of the Antigravity prompt
+  assert.equal(turn.compute.cacheWriteTokens, 900);
 });
 
 test('DSH: each assistant/message is one call; an unreported cache field makes the prompt unmeasured',()=>{
@@ -123,4 +124,23 @@ test('DSH: each assistant/message is one call; an unreported cache field makes t
   const known = computeForTerminal(session([{inputTokens:10, outputTokens:1, cacheReadTokens:300000, cacheWriteTokens:0}, {inputTokens:4, outputTokens:1, cacheReadTokens:6, cacheWriteTokens:0}]), end, record);
   assert.equal(known.promptTokens, 10);
   assert.equal(computeForTerminal(session([{inputTokens:10, outputTokens:1}]), end, record).promptTokens, null);
+});
+
+test('Antigravity copies of one request keep one copy whole (smaller prompt), never a mix of per-field maxima',async t=>{
+  const home = await agentHome(t, 'prompt-agy-copies-'), cid = '30000000-0000-4000-8000-000000000003', base = Math.floor(Date.parse('2026-12-13T00:00:00.000Z') / 1000);
+  const varint = n => { const out = []; let v = BigInt(n); do { let b = Number(v & 0x7fn); v >>= 7n; if (v) b |= 0x80; out.push(b); } while (v); return Buffer.from(out); };
+  const num = (f, v) => Buffer.concat([varint(f << 3), varint(v)]);
+  const msg = (f, ...parts) => { const body = Buffer.concat(parts.map(p => typeof p === 'string' ? Buffer.from(p) : p)); return Buffer.concat([varint(f << 3 | 2), varint(body.length), body]); };
+  const gen = (input, read, output) => msg(1, msg(4, num(2, input), num(3, output), num(5, read), num(10, output), msg(11, 'same')), msg(9, msg(4, num(1, base + 3))), msg(21, 'Gemini 3.8 Flash'));
+  const write = async (root, row) => {
+    const dir = join(home, root, 'conversations'); await mkdir(dir, {recursive:true});
+    const db = new DatabaseSync(join(dir, cid + '.db')); db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)');
+    db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(0, row); db.close();
+  };
+  // Interleaved copies: one has more uncached input, the other more cached input. Per-field max would give 300 + 900.
+  await write('antigravity-cli', gen(300, 100, 5));
+  await write('antigravity-backup', gen(100, 900, 7));
+  const locator = transcriptLocator({session_id:cid}, 'antigravity'), stamp = s => new Date((base + s) * 1000).toISOString();
+  const [turn] = await readComputeTurns(home, 'antigravity', locator, new Map([['a'.repeat(64), {occurredAt:stamp(3), transcript:{...locator, startedAfter:stamp(2), stoppedAt:stamp(6)}}]]));
+  assert.deepEqual([turn.compute.calls, turn.compute.inputTokens, turn.compute.cacheReadTokens, turn.compute.outputTokens, turn.compute.promptTokens], [1, 300, 100, 5, 400]);
 });

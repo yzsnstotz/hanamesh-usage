@@ -216,11 +216,15 @@ async function conversationUsage(home, sessionKey) {
     } finally { db.close(); }
   }
   const merged = [], byIdentity = new Map(), byAnonymous = new Map();
+  // Copies of one request keep one copy's counts as a whole, the one with the smaller prompt (orchestration 12-13):
+  // a per-field maximum (ccusage merge_usage_event) can mix two copies and exceed either of them.
+  const prompt = usage => usage.inputTokens + usage.cacheReadTokens;
+  const adopt = (target, usage) => { if (prompt(usage) < prompt(target.usage)) target.usage = {...usage}; };
   for (const event of events) {
     // The same identity-less retry read from a backup copy of the conversation has the same row key: one call, not two.
     if (event.anonymous) {
       const same = byAnonymous.get(event.anonymous);
-      if (same) { for (const key of counts) same.usage[key] = Math.max(same.usage[key], event.usage[key]); continue; }
+      if (same) { adopt(same, event.usage); continue; }
       const target = {usage:{...event.usage}, time:event.time, model:event.model, identities:new Set(), anonymous:event.anonymous};
       byAnonymous.set(event.anonymous, target); merged.push(target); continue;
     }
@@ -228,7 +232,7 @@ async function conversationUsage(home, sessionKey) {
     let target = targets[0];
     if (!target) { target = {usage:{...event.usage}, time:event.time, model:event.model, identities:new Set(), anonymous:null}; merged.push(target); }
     for (const other of [...targets.slice(1), event]) {
-      for (const key of counts) target.usage[key] = Math.max(target.usage[key], other.usage[key]);
+      adopt(target, other.usage);
       if (other.time !== null && (target.time === null || other.time < target.time)) target.time = other.time;
       target.model ??= other.model;
       for (const id of other.identities) target.identities.add(id);
