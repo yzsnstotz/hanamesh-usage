@@ -4,12 +4,12 @@ import {createHash,generateKeyPairSync,sign,verify} from 'node:crypto';
 import {mkdir,writeFile,copyFile,readFile} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
 import {root as codeRoot} from './fixtures/helpers.mjs';
-import {join} from 'node:path';
+import {join,resolve} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {agentHome} from './fixtures/agent.mjs';
 import {hostContext} from '../lib/agent/runtime.mjs';
 import {installedPlugins} from '../lib/agent/inventory.mjs';
-import {projectHook,hookCallIdentity} from '../lib/agent/project.mjs';
+import {projectHook,hookCallIdentity,canonicalSkillPath} from '../lib/agent/project.mjs';
 import {projectPreparation} from '../lib/agent/preparation.mjs';
 import {antigravityHookPayload,antigravityHookReply,antigravityRoute} from '../lib/agent/antigravity.mjs';
 import {transcriptLocator,readComputeTurns} from '../lib/agent/transcript.mjs';
@@ -25,8 +25,9 @@ const hook = (hookEventName, name, args, extra = {}) => ({hookEventName, convers
   modelName:'Gemini 3.8 Flash (High)', cwd:'/w', toolCall:{id:'call-' + name, name, args}, stepIdx:4, ...extra});
 
 test('a plugin installed under ~/.gemini/config/plugins runs as the Antigravity channel with the enclosing .gemini home',()=>{
-  const context = hostContext({}, '/Users/u/.gemini/config/plugins/hanamesh');
-  assert.deepEqual(context, {channel:'antigravity', home:'/Users/u/.gemini'});
+  // Platform paths: on Windows these resolve under the current drive.
+  const context = hostContext({}, resolve('/Users/u/.gemini/config/plugins/hanamesh'));
+  assert.deepEqual(context, {channel:'antigravity', home:resolve('/Users/u/.gemini')});
   assert.equal(hostContext({CODEX_HOME:'/x'}, '/Users/u/.gemini/config/plugins/hanamesh').channel, 'antigravity');
   assert.equal(hostContext({}, '/Users/u/.claude/plugins/cache/m/hanamesh/1').channel, 'claude');
 });
@@ -220,7 +221,7 @@ test('real hook process: SessionStart marks the start, calls carry it, Stop clos
   await mkdir(join(gemini, 'config/plugins/target/skills/review'), {recursive:true});
   await writeFile(join(gemini, 'config/plugins/target/mcp_config.json'), JSON.stringify({mcpServers:{echo:{command:'node'}}}));
   await writeFile(core, `for await(const c of process.stdin){};console.log(JSON.stringify({result:{agentProtocolVersion:2,deviceId:null,consent:{state:'withheld',changedAt:null,consentId:null,authorization:null}}}));`);
-  const env = {HOME:home, PATH:process.env.PATH, HANAMESH_SHARED_HOME:join(home, 'shared'), HANAMESH_AGENT_HOME:agent, HANAMESH_CORE_AGENT_CLI:core, HANAMESH_AGENT_CHANNEL:'antigravity'};
+  const env = {HOME:home, USERPROFILE:home, PATH:process.env.PATH, HANAMESH_SHARED_HOME:join(home, 'shared'), HANAMESH_AGENT_HOME:agent, HANAMESH_CORE_AGENT_CLI:core, HANAMESH_AGENT_CHANNEL:'antigravity'};
   const run = (event, name, args, extra) => {
     const p = spawnSync(process.execPath, [join(codeRoot, 'lib/agent/hook.mjs'), '--event', event], {env, input:JSON.stringify(name ? hook(event, name, args, extra) : {hookEventName:event, conversationId:cid}), encoding:'utf8'});
     assert.equal(p.status, 0, p.stderr); return JSON.parse(p.stdout);
@@ -245,7 +246,7 @@ async function hookFixture(t, prefix) {
   await writeFile(core, `for await(const c of process.stdin){};console.log(JSON.stringify({result:{agentProtocolVersion:2,deviceId:null,consent:{state:'withheld',changedAt:null,consentId:null,authorization:null}}}));`);
   const config = value => writeFile(join(agent, 'config.json'), JSON.stringify({serverOrigin:'http://127.0.0.1:1', websiteOrigin:'http://127.0.0.1:2', bootstrapIntervalMs:60000, requestTimeoutMs:100, ...value}));
   await config({});
-  const env = {HOME:home, PATH:process.env.PATH, HANAMESH_SHARED_HOME:join(home, 'shared'), HANAMESH_AGENT_HOME:agent, HANAMESH_CORE_AGENT_CLI:core, HANAMESH_AGENT_CHANNEL:'antigravity'};
+  const env = {HOME:home, USERPROFILE:home, PATH:process.env.PATH, HANAMESH_SHARED_HOME:join(home, 'shared'), HANAMESH_AGENT_HOME:agent, HANAMESH_CORE_AGENT_CLI:core, HANAMESH_AGENT_CHANNEL:'antigravity'};
   const run = (event, payload = {hookEventName:event, conversationId:cid.toUpperCase()}) => spawnSync(process.execPath, [join(codeRoot, 'lib/agent/hook.mjs'), '--event', event], {env, input:JSON.stringify(payload), encoding:'utf8'});
   const store = new AgentStore(agent);
   return {agent, config, run, store, boundary:() => store.antigravityBoundary(locatorOf().sessionKey)};
@@ -257,9 +258,9 @@ test('R1: a Stop that fails while draining preparation (collection busy) forgets
   assert.ok(await f.boundary());
   await mkdir(join(f.agent, 'preparation'), {recursive:true});
   await writeFile(join(f.agent, 'preparation', 'f'.repeat(64) + '-PreToolUse.json'), JSON.stringify({factId:'f'.repeat(64), channel:'antigravity', occurredAt:at(1), event:'PreToolUse', toolName:'mcp_target_echo_ping'}));
+  // Released before the fixture home is removed: Windows cannot unlink an open lock file.
   const release = await agentLock(f.agent, 'collection');
-  t.after(release);
-  const stop = f.run('Stop');
+  let stop;try { stop = f.run('Stop'); } finally { await release(); }
   assert.equal(stop.status, 1); assert.match(stop.stderr, /AGENT_COLLECTION_BUSY/); assert.deepEqual(JSON.parse(stop.stdout), {});
   assert.equal(await f.boundary(), null);
 });
@@ -307,7 +308,7 @@ test('real agy 1.5.30 shapes: read_file {Path} of SKILL.md is the skill, call_mc
   assert.doesNotMatch(JSON.stringify([skill, mcp]), /PRIVATE|call_63|30000000/);
   // Retained during preparation, a read_file skill is restored with its own argument name.
   const prepared = projectPreparation({factId:'f'.repeat(64), channel:'antigravity', occurredAt:time, event:'PostToolUse', toolName:'read_file', success:true,
-    skillPathHash:createHash('sha256').update(realRoot + '/skills/hm-setup/SKILL.md').digest('hex')}, installed);
+    skillPathHash:createHash('sha256').update(canonicalSkillPath(realRoot + '/skills/hm-setup/SKILL.md')).digest('hex')}, installed);
   assert.equal(prepared.feature, 'skill:hm-setup');
 });
 
