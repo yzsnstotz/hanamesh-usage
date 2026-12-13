@@ -12,12 +12,12 @@ test('U04 package is the standalone hanamesh-usage DSH bundle', () => {
   assert.equal(pkg.version, '0.5.1');
   for (const [name, version] of Object.entries(pkg.peerDependencies)) {
     if (name.startsWith('@deepseek-ai/dsh-')) {
-      for(const host of ['0.2.0-rc.2','0.2.0','0.2.1-alpha.2','0.2.1','0.2.2-rc.1','0.2.9'])assert.equal(satisfies(host,version),true,`${name} admits ${host}`);
-      for(const host of ['0.1.5-rc.2','0.2.0-rc.1','0.3.0-alpha.1','0.3.0','1.0.0'])assert.equal(satisfies(host,version),false,`${name} rejects ${host}`);
+      for(const host of ['0.2.0-rc.2','0.2.0','0.2.1-alpha.2','0.2.1','0.2.2-rc.1','0.2.2-rc.5','0.2.9','0.3.0-alpha.1','0.3.0-rc.1','0.3.0','0.3.9'])assert.equal(satisfies(host,version),true,`${name} admits ${host}`);
+      for(const host of ['0.1.5-rc.2','0.2.0-rc.1','0.4.0-alpha.1','0.4.0','1.0.0'])assert.equal(satisfies(host,version),false,`${name} rejects ${host}`);
     }
   }
-  for(const host of ['4.0.4','4.0.5-alpha.1','4.0.5','4.0.9','4.1.0'])assert.equal(satisfies(host,pkg.peerDependencies['@deepseek-ai/cordis']),true,`Cordis admits ${host}`);
-  for(const host of ['4.0.3','4.0.5-alpha.0','4.1.0-alpha.1','4.2.0-alpha.1','4.2.0','5.0.0'])assert.equal(satisfies(host,pkg.peerDependencies['@deepseek-ai/cordis']),false,`Cordis rejects ${host}`);
+  for(const host of ['4.0.4','4.0.5-alpha.1','4.0.5','4.0.9','4.1.0','4.2.0'])assert.equal(satisfies(host,pkg.peerDependencies['@deepseek-ai/cordis']),true,`Cordis admits ${host}`);
+  for(const host of ['4.0.3','4.0.5-alpha.0','4.1.0-alpha.1','4.2.0-alpha.1','4.3.0-alpha.1','4.3.0','5.0.0'])assert.equal(satisfies(host,pkg.peerDependencies['@deepseek-ai/cordis']),false,`Cordis rejects ${host}`);
   for(const host of ['4.4.3','4.5.4','4.6.5'])assert.equal(satisfies(host,pkg.peerDependencies.zod),true,`zod admits ${host}`);
   for(const host of ['4.4.2','5.0.0'])assert.equal(satisfies(host,pkg.peerDependencies.zod),false,`zod rejects ${host}`);
   assert.equal(pkg.overrides,undefined,'host peers must not be overridden back to build versions');
