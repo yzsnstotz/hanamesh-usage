@@ -14,6 +14,7 @@ import {projectPreparation} from '../lib/agent/preparation.mjs';
 import {antigravityHookPayload,antigravityHookReply,antigravityRoute} from '../lib/agent/antigravity.mjs';
 import {transcriptLocator,readComputeTurns} from '../lib/agent/transcript.mjs';
 import {AgentStore} from '../lib/agent/store.mjs';
+import {agentLock} from '../lib/agent/sender-lock.mjs';
 import {uploadOnce} from '../lib/agent/upload.mjs';
 import {computeSigningJSON} from '../lib/core/compute-event.js';
 
@@ -235,4 +236,56 @@ test('real hook process: SessionStart marks the start, calls carry it, Stop clos
   assert.ok(startedAfter && stoppedAt && startedAfter < stoppedAt);
   assert.equal(await store.antigravityBoundary(locatorOf().sessionKey), stoppedAt);
   assert.doesNotMatch(JSON.stringify(rows) + await readFile(join(agent, 'stops', locatorOf().sessionKey + '.json'), 'utf8'), /30000000|call-/);
+});
+
+async function hookFixture(t, prefix) {
+  const home = await agentHome(t, prefix), gemini = join(home, '.gemini'), core = join(home, 'core.mjs'), agent = join(home, 'usage');
+  await mkdir(join(gemini, 'config/plugins/target'), {recursive:true}); await mkdir(agent, {recursive:true});
+  await writeFile(join(gemini, 'config/plugins/target/mcp_config.json'), JSON.stringify({mcpServers:{echo:{command:'node'}}}));
+  await writeFile(core, `for await(const c of process.stdin){};console.log(JSON.stringify({result:{agentProtocolVersion:2,deviceId:null,consent:{state:'withheld',changedAt:null,consentId:null,authorization:null}}}));`);
+  const config = value => writeFile(join(agent, 'config.json'), JSON.stringify({serverOrigin:'http://127.0.0.1:1', websiteOrigin:'http://127.0.0.1:2', bootstrapIntervalMs:60000, requestTimeoutMs:100, ...value}));
+  await config({});
+  const env = {HOME:home, PATH:process.env.PATH, HANAMESH_SHARED_HOME:join(home, 'shared'), HANAMESH_AGENT_HOME:agent, HANAMESH_CORE_AGENT_CLI:core, HANAMESH_AGENT_CHANNEL:'antigravity'};
+  const run = (event, payload = {hookEventName:event, conversationId:cid.toUpperCase()}) => spawnSync(process.execPath, [join(codeRoot, 'lib/agent/hook.mjs'), '--event', event], {env, input:JSON.stringify(payload), encoding:'utf8'});
+  const store = new AgentStore(agent);
+  return {agent, config, run, store, boundary:() => store.antigravityBoundary(locatorOf().sessionKey)};
+}
+
+test('R1: a Stop that fails while draining preparation (collection busy) forgets the turn start',async t=>{
+  const f = await hookFixture(t, 'agy-busy-');
+  assert.equal(f.run('SessionStart').status, 0);
+  assert.ok(await f.boundary());
+  await mkdir(join(f.agent, 'preparation'), {recursive:true});
+  await writeFile(join(f.agent, 'preparation', 'f'.repeat(64) + '-PreToolUse.json'), JSON.stringify({factId:'f'.repeat(64), channel:'antigravity', occurredAt:at(1), event:'PreToolUse', toolName:'mcp_target_echo_ping'}));
+  const release = await agentLock(f.agent, 'collection');
+  t.after(release);
+  const stop = f.run('Stop');
+  assert.equal(stop.status, 1); assert.match(stop.stderr, /AGENT_COLLECTION_BUSY/); assert.deepEqual(JSON.parse(stop.stdout), {});
+  assert.equal(await f.boundary(), null);
+});
+
+test('R3: when the runtime cannot start, PreToolUse still allows and a Stop still forgets the turn start',async t=>{
+  const f = await hookFixture(t, 'agy-noruntime-');
+  assert.equal(f.run('SessionStart').status, 0);
+  assert.ok(await f.boundary());
+  await f.config({requestTimeoutMs:1});                                             // AGENT_SETTINGS_INVALID
+  const pre = f.run('PreToolUse', hook('PreToolUse', 'run_command', {CommandLine:'ls'}));
+  assert.equal(pre.status, 1); assert.deepEqual(JSON.parse(pre.stdout), {decision:'allow'});
+  const stop = f.run('Stop');
+  assert.equal(stop.status, 1); assert.deepEqual(JSON.parse(stop.stdout), {});
+  assert.equal(await f.boundary(), null);
+});
+
+test('R2: identity-less retries get distinct call keys per row, so a later turn is not rejected as overlapping',async t=>{
+  const home = await agentHome(t, 'agy-anon-');
+  const path = await conversation(home, [
+    gen({seconds:3, input:10, output:1, id:'first', retries:[{input:7, output:1}]}),
+    gen({seconds:8, input:20, output:2, id:'second', retries:[{input:9, output:1}]}),
+  ]);
+  await mkdir(join(home, 'antigravity-backup', 'conversations'), {recursive:true});
+  await copyFile(path, join(home, 'antigravity-backup', 'conversations', cid + '.db'));
+  const [one] = await turnOf(home, at(2), at(5)), [two] = await turnOf(home, at(5), at(9));
+  assert.equal(one.compute.inputTokens, 17); assert.equal(two.compute.inputTokens, 29);   // backup copy counted once
+  assert.equal(one.callKeys.length, 2); assert.equal(two.callKeys.length, 2);
+  assert.equal(new Set([...one.callKeys, ...two.callKeys]).size, 4);
 });

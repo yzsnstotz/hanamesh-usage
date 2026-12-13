@@ -206,18 +206,27 @@ async function conversationUsage(home, sessionKey) {
         const identities = usage.identities.length ? usage.identities : own;
         const time = value.time ?? [...identities, ...own].map(id => known.get(id)).find(time => time !== undefined) ?? null;
         if (time === null) return;
-        events.push({usage, time, model:antigravityRoute(antigravityEnumModel(usage.modelId)) ?? antigravityRoute(stepTable ? model ?? lastModel : model), identities});
+        // An identity-less retry is never merged; its call key is its row's fallback identity and retry position.
+        const anonymous = identities.length ? null : `${fallback.join(',')}#r${index}`;
+        events.push({usage, time, model:antigravityRoute(antigravityEnumModel(usage.modelId)) ?? antigravityRoute(stepTable ? model ?? lastModel : model), identities, anonymous});
       }); };
       push(stepRows, true); push(generationRows, false);
     } catch (error) {
       if (error?.code !== 'ERR_SQLITE_ERROR') throw error;
     } finally { db.close(); }
   }
-  const merged = [], byIdentity = new Map();
+  const merged = [], byIdentity = new Map(), byAnonymous = new Map();
   for (const event of events) {
+    // The same identity-less retry read from a backup copy of the conversation has the same row key: one call, not two.
+    if (event.anonymous) {
+      const same = byAnonymous.get(event.anonymous);
+      if (same) { for (const key of counts) same.usage[key] = Math.max(same.usage[key], event.usage[key]); continue; }
+      const target = {usage:{...event.usage}, time:event.time, model:event.model, identities:new Set(), anonymous:event.anonymous};
+      byAnonymous.set(event.anonymous, target); merged.push(target); continue;
+    }
     const targets = [...new Set(event.identities.map(id => byIdentity.get(id)).filter(target => target !== undefined))];
     let target = targets[0];
-    if (!target) { target = {usage:{...event.usage}, time:event.time, model:event.model, identities:new Set()}; merged.push(target); }
+    if (!target) { target = {usage:{...event.usage}, time:event.time, model:event.model, identities:new Set(), anonymous:null}; merged.push(target); }
     for (const other of [...targets.slice(1), event]) {
       for (const key of counts) target.usage[key] = Math.max(target.usage[key], other.usage[key]);
       if (other.time !== null && (target.time === null || other.time < target.time)) target.time = other.time;
@@ -253,7 +262,7 @@ export async function readAntigravityTurns(home, locator, wanted) {
       cacheWriteTokens:tokenCount(usage.cacheWriteTokens), cacheWrite5mTokens:null, cacheWrite1hTokens:null});
     // An unpriced or mixed-model turn is not reported (Claude/Codex rule: never merge tariffs).
     const compute = usages.every(Boolean) ? sumComputeUsage(usages) : null;
-    const callKeys = inside.map(event => computeKey('antigravity', locator.sessionKey, [...event.identities].sort()[0] ?? ''));
+    const callKeys = inside.map(event => computeKey('antigravity', locator.sessionKey, [...event.identities].sort()[0] ?? event.anonymous));
     if (compute) turns.push({turnKey:turn.turnKey, occurredAt:new Date(to).toISOString(), facts:turn.facts, callKeys, compute});
   }
   return turns;
