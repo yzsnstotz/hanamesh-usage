@@ -11,8 +11,11 @@ export function hostContext(env=process.env,pluginRoot=fileURLToPath(new URL('..
   const canonical=path=>{try{return realpathSync(path);}catch{return resolve(path);}};
   const root=canonical(pluginRoot);
   const inside=home=>home&&root.startsWith(canonical(home)+sep);
+  const posix=root.split(sep).join('/'),antigravity=posix.lastIndexOf('/.gemini/config/plugins/');
   let channel=env.HANAMESH_AGENT_CHANNEL;
-  if(!channel)channel=inside(env.CLAUDE_CONFIG_DIR)||root.split(sep).join('/').includes('/.claude/plugins/cache/')?'claude':inside(env.CODEX_HOME)||root.split(sep).join('/').includes('/.codex/plugins/cache/')||env.CODEX_HOME?'codex':'claude';
+  if(!channel)channel=antigravity>=0?'antigravity':inside(env.CLAUDE_CONFIG_DIR)||posix.includes('/.claude/plugins/cache/')?'claude':inside(env.CODEX_HOME)||posix.includes('/.codex/plugins/cache/')||env.CODEX_HOME?'codex':'claude';
+  // Antigravity App, CLI and IDE share ~/.gemini/config/plugins/<name>; the host home is the enclosing .gemini directory.
+  if(channel==='antigravity')return {channel,home:antigravity>=0?root.slice(0,antigravity+'/.gemini'.length):join(homedir(),'.gemini')};
   return {channel,home:channel==='codex'?(env.CODEX_HOME ?? join(homedir(),'.codex')):(env.CLAUDE_CONFIG_DIR ?? join(homedir(),'.claude'))};
 }
 

@@ -9,26 +9,32 @@ import {localRecordingEnabled} from './onboarding.mjs';
 import {join} from 'node:path';
 import {atomicJSON} from './store.mjs';
 import {transcriptLocator} from './transcript.mjs';
+import {antigravityHookPayload} from './antigravity.mjs';
 try{
  const r=await runtime();
  const event=process.argv[process.argv.indexOf('--event')+1];
  await drainPreparation(r);
  const chunks=[];for await(const chunk of process.stdin)chunks.push(Buffer.from(chunk));
- const payload=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+ const raw=JSON.parse(Buffer.concat(chunks).toString('utf8')),antigravity=r.host.channel==='antigravity';
+ const payload=antigravity?antigravityHookPayload(raw):raw;
  if(payload.hook_event_name!==event)throw Error('AGENT_HOOK_EVENT_MISMATCH');
- const stop=event==='Stop'&&r.host.channel==='claude';
+ const stop=event==='Stop'&&['claude','antigravity'].includes(r.host.channel);
  const tool=payload.tool_name,command=payload.tool_input?.cmd??payload.tool_input?.command;
- if(event!=='SessionStart'&&!stop&&!(typeof tool==='string'&&tool.startsWith('mcp__'))&&tool!=='Skill'&&!(r.host.channel==='codex'&&['Bash','exec_command','functions.exec_command'].includes(tool)&&typeof command==='string'&&/SKILL\.md['"]?\s*$/.test(command)))process.exit(0);
+ const agyTool=antigravity&&typeof tool==='string'&&(tool.startsWith('mcp_')||tool==='call_mcp_tool'||(tool==='view_file'&&/SKILL\.md$/.test(payload.tool_input?.AbsolutePath??'')));
+ // Antigravity has no consent-notice surface outside the model context; its SessionStart output would enter the conversation.
+ if(antigravity&&event==='SessionStart')process.exit(0);
+ if(event!=='SessionStart'&&!stop&&!agyTool&&!(typeof tool==='string'&&tool.startsWith('mcp__'))&&tool!=='Skill'&&!(r.host.channel==='codex'&&['Bash','exec_command','functions.exec_command'].includes(tool)&&typeof command==='string'&&/SKILL\.md['"]?\s*$/.test(command)))process.exit(0);
  const state=await r.call({operation:'state'});
  if(!await localRecordingEnabled(r,state))process.exitCode=0;
  else{
   if(event==='SessionStart')await firstConsentNotice(r,undefined,{payload});
   else if(stop){
-   const locator=transcriptLocator(payload,'claude');
+   const locator=transcriptLocator(payload,r.host.channel);
    if(locator){
+    if(antigravity)await mkdir(r.agentHome,{recursive:true,mode:0o700});
     const release=await agentLock(r.agentHome,'collection',r.config.requestTimeoutMs);
     if(!release)throw Error('AGENT_COLLECTION_BUSY');
-    try{if(await localRecordingEnabled(r))await r.store.observeClaudeStop(locator.sessionKey,new Date().toISOString());}
+    try{if(await localRecordingEnabled(r)){const at=new Date().toISOString();if(antigravity)await r.store.observeAntigravityStop(locator.sessionKey,at);else await r.store.observeClaudeStop(locator.sessionKey,at);}}
     finally{await release();}
    }
   }else{
@@ -40,7 +46,8 @@ try{
    if(row){await mkdir(r.agentHome,{recursive:true,mode:0o700});const release=await agentLock(r.agentHome,'collection',r.config.requestTimeoutMs);if(!release)throw Error('AGENT_COLLECTION_BUSY');
     try{if(await localRecordingEnabled(r)){
      if(channel==='codex')await atomicJSON(join(r.agentHome,'remote-inventory-diagnostics.json'),{diagnostics});
-     if(identity)await r.store.observe(identity,row,true,{outcome:hookOutcome(payload,channel),transcript:transcriptLocator(payload,channel)});
+     const locator=transcriptLocator(payload,channel),transcript=antigravity&&locator?{...locator,startedAfter:await r.store.lastStop(locator.sessionKey)}:locator;
+     if(identity)await r.store.observe(identity,row,true,{outcome:hookOutcome(payload,channel),transcript});
     }}finally{await release();}}
   }
  }

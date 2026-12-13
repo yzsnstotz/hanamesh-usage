@@ -2,6 +2,7 @@ import {constants} from 'node:fs';
 import {open, realpath, readdir} from 'node:fs/promises';
 import {basename, dirname, isAbsolute, join, relative, sep} from 'node:path';
 import {computeKey, computeRouteId, computeTokenTotal, sumComputeUsage, tokenCount} from '../core/compute.js';
+import {readAntigravityTurns} from './antigravity.mjs';
 
 const sessionPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const codexFilename = /^rollout-.+-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.jsonl$/i;
@@ -13,6 +14,7 @@ export function transcriptLocator(payload, channel) {
   const path = payload.transcript_path;
   const session = payload.session_id.toLowerCase();
   const sessionKey = computeKey(channel, session);
+  if (channel === 'antigravity') return { sessionKey, path:null };
   if (channel === 'claude') {
     return typeof path === 'string' && isAbsolute(path) && basename(path).toLowerCase() === session + '.jsonl'
       ? { sessionKey, path } : null;
@@ -203,12 +205,13 @@ async function readCodex(lines, sessionKey, wanted) {
 /** Reads the native journal only inside its channel's home, and returns an allowlisted projection. */
 export async function readComputeTurns(home, channel, locator, wanted, stoppedAt) {
   try {
+    if (channel === 'antigravity') return await readAntigravityTurns(home, locator, wanted);
     const path = await transcriptFile(home, channel, locator);
     if (!path) return [];
     const lines = jsonl(path);
     return await (channel === 'claude' ? readClaude(lines, locator.sessionKey, wanted, stoppedAt) : readCodex(lines, locator.sessionKey, wanted));
   } catch (error) {
-    if (['ENOENT','ENOTDIR','EACCES','EPERM','ELOOP','AGENT_TRANSCRIPT_LINE_TOO_LONG'].includes(error?.code ?? error?.message)
+    if (['ENOENT','ENOTDIR','EACCES','EPERM','ELOOP','ERR_SQLITE_ERROR','AGENT_TRANSCRIPT_LINE_TOO_LONG','AGENT_PROTO_TRUNCATED','AGENT_PROTO_INVALID'].includes(error?.code ?? error?.message)
       || error instanceof SyntaxError) return [];
     throw Error('AGENT_TRANSCRIPT_READ_FAILED');
   }

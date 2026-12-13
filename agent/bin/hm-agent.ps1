@@ -266,12 +266,22 @@ try {
   $payload=$null
   if ($Action -eq 'hook') { try { $payload=[Console]::In.ReadToEnd() | ConvertFrom-Json } catch { $payload=$null } }
   $channel=$env:HANAMESH_AGENT_CHANNEL
+  if (!$channel -and $plugin.Replace('\','/') -match '/\.gemini/config/plugins/') { $channel='antigravity' }
   if (!$channel) { $channel=if (($plugin.Replace('\','/') -match '/\.codex/plugins/cache/') -or ($env:CODEX_HOME -and ($plugin+ [IO.Path]::DirectorySeparatorChar).StartsWith(($env:CODEX_HOME.TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase))) {'codex'} else {'claude'} }
+  # Antigravity hooks send camelCase fields with one toolCall (https://antigravity.google/docs/hooks/).
+  if ($channel -eq 'antigravity' -and $payload) {
+    $failed=$null -ne $payload.error -and $payload.error -ne ''
+    $native=[ordered]@{hook_event_name=$payload.hookEventName;session_id=$payload.conversationId;tool_call_id=$payload.toolCall.id;tool_name=$payload.toolCall.name;tool_input=$(if($payload.toolCall.args){$payload.toolCall.args}else{[pscustomobject]@{}})}
+    if ($payload.hookEventName -eq 'PostToolUse') { $native.tool_response=[pscustomobject]@{failed=$failed;completed=($failed -or ($payload.PSObject.Properties.Name -contains 'result'))} }
+    $payload=[pscustomobject]$native
+  }
   if ($Action -eq 'hook' -and $event -in @('PreToolUse','PostToolUse','PostToolUseFailure') -and $payload -and !(Test-Path -LiteralPath (Join-Path $agentHome 'withdrawal.json'))) {
     $call=if ($payload.tool_use_id) {$payload.tool_use_id} else {$payload.tool_call_id}
     $name=$payload.tool_name
     if ($payload.hook_event_name -eq $event -and $call -is [string] -and $payload.session_id -is [string] -and $name -is [string]) {
-      $selector=@{};$valid=$name -cmatch '^mcp__[A-Za-z0-9_]+$'
+      $selector=@{};$valid=if ($channel -eq 'antigravity') {$name -cmatch '^mcp_[A-Za-z0-9_-]+$'} else {$name -cmatch '^mcp__[A-Za-z0-9_]+$'}
+      if ($channel -eq 'antigravity' -and $name -eq 'call_mcp_tool' -and $payload.tool_input.ServerName -cmatch '^[A-Za-z0-9_.-]+$' -and $payload.tool_input.ToolName -cmatch '^[A-Za-z0-9_.:-]+$') {$valid=$true;$selector.mcpServer=$payload.tool_input.ServerName;$selector.mcpTool=$payload.tool_input.ToolName}
+      if ($channel -eq 'antigravity' -and $name -eq 'view_file' -and $payload.tool_input.AbsolutePath -is [string] -and $payload.tool_input.AbsolutePath -match '[\\/]SKILL\.md$') {$valid=$true;$selector.skillPathHash=Hash-Text ($payload.tool_input.AbsolutePath.Replace('\','/').ToLowerInvariant())}
       if ($name -eq 'Skill' -and $payload.tool_input.skill -cmatch '^[A-Za-z0-9_.:@-]+$') {$valid=$true;$selector.skill=$payload.tool_input.skill}
       if ($channel -eq 'codex' -and $name -match '^(Bash|(?:functions\.)?exec_command)$') {
         $cmd=if ($null -ne $payload.tool_input.command) {$payload.tool_input.command} else {$payload.tool_input.cmd}
@@ -280,7 +290,8 @@ try {
       if ($valid) {
         $fact=Hash-Text (ConvertTo-HanaMeshCallIdentity @($channel,$payload.session_id,$call))
         $success=$null;$response=$payload.tool_response
-        if ($event -eq 'PostToolUseFailure') {$success=$false}
+        if ($channel -eq 'antigravity') { if ($event -eq 'PostToolUse' -and $response -and $response.completed) {$success=!$response.failed} }
+        elseif ($event -eq 'PostToolUseFailure') {$success=$false}
         elseif ($event -eq 'PostToolUse' -and $response) {
           if ($null -ne $response.error) {$success=$false}
           elseif ($response.isError -is [bool]) {$success=!$response.isError}

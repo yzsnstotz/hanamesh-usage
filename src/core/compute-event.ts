@@ -18,7 +18,7 @@ export interface UsageCompute {
 }
 const selfReported = {level:'self-reported',scheme:null,ref:null,receipt:null} as const;
 type Context = {channel:'dsh'} | {
-  channel:'claude'|'codex'; feature:string; success:boolean|null; remotePluginId?:string; remotePluginName?:string;
+  channel:'claude'|'codex'|'antigravity'; feature:string; success:boolean|null; remotePluginId?:string; remotePluginName?:string;
 };
 export type ComputeEvent = Context & {
   deviceId:string; hanaRef:string; action:'compute'; occurredAt:string; eventId:string; nonce:string;

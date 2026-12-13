@@ -7,7 +7,7 @@ export const computeTokenFields = [
 type TokenField = typeof computeTokenFields[number];
 export type ComputeTokens = Record<TokenField, number | null>;
 export type ComputeUsage = ComputeTokens & { provider: string; model: string; calls: number; totalTokens?: number | null };
-export type ComputeChannel = 'dsh' | 'claude' | 'codex';
+export type ComputeChannel = 'dsh' | 'claude' | 'codex' | 'antigravity';
 
 const routeToken = /^[A-Za-z0-9][A-Za-z0-9_.:@+-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.:@+-]*)*$/;
 const providerToken = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;

@@ -34,9 +34,9 @@ export async function collectAgentCompute(r, {eligible, consentId, deviceId, act
     for (const turn of turns) {
       const time = Date.parse(turn.occurredAt);
       if (frozen.has(turn.turnKey) || time < cutoff || time > now) continue;
-      const rows = channel === 'claude'
-        ? [...turn.facts].map(id => calls.get(id))
-        : [...calls.values()].filter(row => row.transcript.turnKey === turn.turnKey);
+      const rows = channel === 'codex'
+        ? [...calls.values()].filter(row => row.transcript.turnKey === turn.turnKey)
+        : [...turn.facts].map(id => calls.get(id));
       // All candidate use deliveries must be resolved before fixing the split.
       if (rows.some(row => !row.delivery || row.delivery.state === 'unconfirmed')) continue;
       const byHana = new Map();
