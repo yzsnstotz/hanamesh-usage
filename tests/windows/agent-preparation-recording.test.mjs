@@ -33,3 +33,13 @@ test('native Antigravity preparing: camelCase Pre/Post retained, documented no-o
  await release();await f.publish();assert.deepEqual(await agy('PreToolUse',call('run_command',{CommandLine:'dir'})),{decision:'allow'});
  const files=await readdir(join(f.agent,'events'));assert.equal(files.length,1);const row=JSON.parse(await readFile(join(f.agent,'events',files[0])));assert.equal(row.channel,'antigravity');assert.equal(row.feature,'mcp:echo');assert.equal(row.success,true);assert.doesNotMatch(JSON.stringify(row),/PRIVATE_|password/);
 });
+
+test('native Antigravity preparing: a real-shape read_file {Path} of SKILL.md becomes one skill activity',async t=>{
+ const f=await windowsFixture(t,{channel:'antigravity'}),release=await f.lock();await writeFile(join(f.cache,'prepare-state.json'),JSON.stringify({code:'RUNTIME_PREPARING',phase:'download',startedAt:new Date().toISOString()}));
+ const skill=join(f.host,'config/plugins/target/skills/hm-setup');await mkdir(skill,{recursive:true});await writeFile(join(skill,'SKILL.md'),'FIXTURE ONLY');
+ const agy=async(event,args,name='read_file')=>{const r=await f.launch('hook',['--event',event],JSON.stringify({conversationId:'PRIVATE_SESSION',hookEventName:event,stepIdx:7,toolCall:{args,id:'call_1',name},...(event==='PostToolUse'?{error:'',result:'PRIVATE_OUTPUT'}:{})}));assert.equal(r.code,0,r.stderr);};
+ await agy('PreToolUse',{Path:join(skill,'SKILL.md')});await agy('PostToolUse',{Path:join(skill,'SKILL.md')});
+ const pending=await f.pending();assert.equal(pending.length,2);assert.doesNotMatch(JSON.stringify(pending),/PRIVATE_|SKILL|hm-setup/);
+ await release();await f.publish();await agy('PreToolUse',{},'run_command');
+ const files=await readdir(join(f.agent,'events'));assert.equal(files.length,1);const row=JSON.parse(await readFile(join(f.agent,'events',files[0])));assert.equal(row.feature,'skill:hm-setup');assert.equal(row.success,true);
+});

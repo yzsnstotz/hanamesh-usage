@@ -281,7 +281,9 @@ try {
     if ($payload.hook_event_name -eq $event -and $call -is [string] -and $payload.session_id -is [string] -and $name -is [string]) {
       $selector=@{};$valid=if ($channel -eq 'antigravity') {$name -cmatch '^mcp_[A-Za-z0-9_-]+$'} else {$name -cmatch '^mcp__[A-Za-z0-9_]+$'}
       if ($channel -eq 'antigravity' -and $name -eq 'call_mcp_tool' -and $payload.tool_input.ServerName -cmatch '^[A-Za-z0-9_.-]+$' -and $payload.tool_input.ToolName -cmatch '^[A-Za-z0-9_.:-]+$') {$valid=$true;$selector.mcpServer=$payload.tool_input.ServerName;$selector.mcpTool=$payload.tool_input.ToolName}
-      if ($channel -eq 'antigravity' -and $name -eq 'view_file' -and $payload.tool_input.AbsolutePath -is [string] -and $payload.tool_input.AbsolutePath -match '[\\/]SKILL\.md$') {$valid=$true;$selector.skillPathHash=Hash-Text ($payload.tool_input.AbsolutePath.Replace('\','/').ToLowerInvariant())}
+      # agy 1.5.30 reads SKILL.md with read_file {Path} (AGT1 real-machine log); view_file {AbsolutePath} is the other reader.
+      $readPath=if ($name -eq 'read_file') {$payload.tool_input.Path} elseif ($name -eq 'view_file') {$payload.tool_input.AbsolutePath} else {$null}
+      if ($channel -eq 'antigravity' -and $readPath -is [string] -and $readPath -match '[\\/]SKILL\.md$') {$valid=$true;$selector.skillPathHash=Hash-Text ($readPath.Replace('\','/').ToLowerInvariant())}
       if ($name -eq 'Skill' -and $payload.tool_input.skill -cmatch '^[A-Za-z0-9_.:@-]+$') {$valid=$true;$selector.skill=$payload.tool_input.skill}
       if ($channel -eq 'codex' -and $name -match '^(Bash|(?:functions\.)?exec_command)$') {
         $cmd=if ($null -ne $payload.tool_input.command) {$payload.tool_input.command} else {$payload.tool_input.cmd}

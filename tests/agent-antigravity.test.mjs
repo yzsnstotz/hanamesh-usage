@@ -289,3 +289,36 @@ test('R2: identity-less retries get distinct call keys per row, so a later turn 
   assert.equal(one.callKeys.length, 2); assert.equal(two.callKeys.length, 2);
   assert.equal(new Set([...one.callKeys, ...two.callKeys]).size, 4);
 });
+
+// Payload shapes copied from the AGT1 real-machine hook log (agy 1.5.30, 12-13); paths and ids are fixtures.
+const realRoot = '/h/.gemini/config/plugins/hanamesh';
+const real = (hookEventName, name, args, extra = {}) => ({conversationId:cid, cwd:'/w', hookEventName, modelName:'gemini-4-hydrogen-high',
+  rootConversationId:cid, stepIdx:5, toolCall:{args, id:'call_6342210133281335150', name}, workspacePaths:['/w'],
+  ...(hookEventName === 'PostToolUse' ? {error:'', result:'PRIVATE_RESULT'} : {}), ...extra});
+test('real agy 1.5.30 shapes: read_file {Path} of SKILL.md is the skill, call_mcp_tool on hanamesh_hanamesh is the MCP tool',()=>{
+  const installed = [{pluginId:'hanamesh@antigravity', pluginName:'hanamesh', root:realRoot, mcpServers:['hanamesh'], skills:['hm-setup']}];
+  const skill = projectHook(antigravityHookPayload(real('PostToolUse', 'read_file', {Path:realRoot + '/skills/hm-setup/SKILL.md'})), 'antigravity', installed);
+  assert.equal(skill.feature, 'skill:hm-setup'); assert.equal(skill.success, true); assert.equal(skill.disposition, 'attributed');
+  const mcp = projectHook(antigravityHookPayload(real('PostToolUse', 'call_mcp_tool', {Arguments:{}, ServerName:'hanamesh_hanamesh', ToolName:'hanamesh_status'})), 'antigravity', installed);
+  assert.equal(mcp.feature, 'mcp:hanamesh_status'); assert.equal(mcp.success, true);
+  // The model first reads the MCP tool schema with read_file: not a skill and not a plugin call.
+  assert.equal(projectHook(antigravityHookPayload(real('PreToolUse', 'read_file', {Path:'/h/.gemini/antigravity-cli/mcp/hanamesh_hanamesh/hanamesh_status.json'})), 'antigravity', installed), null);
+  assert.equal(projectHook(antigravityHookPayload(real('PreToolUse', 'read_file', {AbsolutePath:realRoot + '/skills/hm-setup/SKILL.md'})), 'antigravity', installed), null);
+  assert.doesNotMatch(JSON.stringify([skill, mcp]), /PRIVATE|call_63|30000000/);
+  // Retained during preparation, a read_file skill is restored with its own argument name.
+  const prepared = projectPreparation({factId:'f'.repeat(64), channel:'antigravity', occurredAt:time, event:'PostToolUse', toolName:'read_file', success:true,
+    skillPathHash:createHash('sha256').update(realRoot + '/skills/hm-setup/SKILL.md').digest('hex')}, installed);
+  assert.equal(prepared.feature, 'skill:hm-setup');
+});
+
+test('real hook process records a read_file skill read and passes the schema read through unrecorded',async t=>{
+  const f = await hookFixture(t, 'agy-readfile-');
+  const root = join(f.agent, '..', '.gemini', 'config', 'plugins', 'target');
+  await mkdir(join(root, 'skills', 'hm-setup'), {recursive:true});
+  const path = join(root, 'skills', 'hm-setup', 'SKILL.md');
+  await writeFile(path, 'FIXTURE');
+  for (const event of ['PreToolUse', 'PostToolUse']) assert.equal(f.run(event, real(event, 'read_file', {Path:path})).status, 0);
+  assert.equal(f.run('PreToolUse', real('PreToolUse', 'read_file', {Path:join(root, 'mcp_config.json')})).status, 0);
+  const rows = await f.store.rows();
+  assert.equal(rows.length, 1); assert.equal(rows[0].feature, 'skill:hm-setup'); assert.equal(rows[0].success, true);
+});

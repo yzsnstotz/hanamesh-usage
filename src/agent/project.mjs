@@ -1,4 +1,11 @@
 import {createHash} from 'node:crypto';
+/** The file a file-reading tool call opens. agy 1.5.30 reads a skill's SKILL.md with read_file {Path} (AGT1 real-machine
+ * hook log 12-13); view_file {AbsolutePath} is the other file-reading tool in the agy tool schema. */
+export const antigravityReadPath = (name, input) => {
+  const path = name === 'read_file' ? input?.Path : name === 'view_file' ? input?.AbsolutePath : null;
+  return typeof path === 'string' ? path : null;
+};
+export const antigravityReadField = name => name === 'read_file' ? 'Path' : name === 'view_file' ? 'AbsolutePath' : null;
 
 const token = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,159}$/.test(value) && !/secret|password|api.?key|ghp_|sk-/i.test(value);
 export const canonicalSkillPath = path => process.platform==='win32'?path.replaceAll('\\','/').toLowerCase():path;
@@ -57,10 +64,11 @@ export function projectHook(payload,channel,installed,now=Date.now()) {
       if([`cat ${path}`,`cat "${path}"`,`cat '${path}'`].some(expected=>canonicalSkillPath(command.trim())===canonicalSkillPath(expected))) add(plugin,`skill:${skill}`);
     }
   }
-  // Antigravity activates a skill by reading its SKILL.md with view_file {AbsolutePath} (agy 1.5.30 tool schema).
-  if(channel === 'antigravity' && name === 'view_file' && typeof input.AbsolutePath === 'string') {
+  // Antigravity activates a skill by reading its SKILL.md (read_file {Path} on agy 1.5.30, or view_file {AbsolutePath}).
+  const read = channel === 'antigravity' ? antigravityReadPath(name, input) : null;
+  if(read !== null) {
     for(const plugin of installed) for(const skill of plugin.skills) {
-      if(canonicalSkillPath(input.AbsolutePath) === canonicalSkillPath(`${plugin.root}/skills/${skill}/SKILL.md`)) add(plugin,`skill:${skill}`);
+      if(canonicalSkillPath(read) === canonicalSkillPath(`${plugin.root}/skills/${skill}/SKILL.md`)) add(plugin,`skill:${skill}`);
     }
   }
   const unique = [...new Map(candidates.map(row=>[JSON.stringify([row.remote?.remotePluginId??row.pluginId,row.feature]),row])).values()];

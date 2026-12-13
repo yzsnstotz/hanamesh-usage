@@ -1,6 +1,6 @@
 import {runtime,hostContext,locations} from './runtime.mjs';
 import {drainPreparation} from './preparation.mjs';
-import {projectHook,hookCallIdentity,hookOutcome} from './project.mjs';
+import {projectHook,hookCallIdentity,hookOutcome,antigravityReadPath} from './project.mjs';
 import {installedPlugins} from './inventory.mjs';
 import {agentLock} from './sender-lock.mjs';
 import {mkdir} from 'node:fs/promises';
@@ -28,7 +28,7 @@ try{
  if(payload.hook_event_name!==event)throw Error('AGENT_HOOK_EVENT_MISMATCH');
  const stop=event==='Stop'&&['claude','antigravity'].includes(r.host.channel);
  const tool=payload.tool_name,command=payload.tool_input?.cmd??payload.tool_input?.command;
- const agyTool=antigravity&&typeof tool==='string'&&(tool.startsWith('mcp_')||tool==='call_mcp_tool'||(tool==='view_file'&&/SKILL\.md$/.test(payload.tool_input?.AbsolutePath??'')));
+ const agyTool=antigravity&&typeof tool==='string'&&(tool.startsWith('mcp_')||tool==='call_mcp_tool'||/SKILL\.md$/.test(antigravityReadPath(tool,payload.tool_input)??''));
  if(event!=='SessionStart'&&!stop&&!agyTool&&!(typeof tool==='string'&&tool.startsWith('mcp__'))&&tool!=='Skill'&&!(r.host.channel==='codex'&&['Bash','exec_command','functions.exec_command'].includes(tool)&&typeof command==='string'&&/SKILL\.md['"]?\s*$/.test(command)))process.exit(0);
  const state=await r.call({operation:'state'});
  if(!await localRecordingEnabled(r,state))process.exitCode=0;

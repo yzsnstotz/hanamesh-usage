@@ -71,3 +71,13 @@ test('Node-free Antigravity: camelCase Pre/Post are retained, replies are the do
  const files=await readdir(join(f.agent,'events'));assert.equal(files.length,1);const row=JSON.parse(await readFile(join(f.agent,'events',files[0])));
  assert.equal(row.channel,'antigravity');assert.equal(row.feature,'mcp:echo');assert.equal(row.success,true);assert.doesNotMatch(JSON.stringify(row),/PRIVATE_|password/);
 });
+
+test('Node-free Antigravity: a real-shape read_file {Path} of SKILL.md is retained and becomes one skill activity',async t=>{
+ const f=await fixture(t,'antigravity'),skill=join(f.host,'config/plugins/target/skills/hm-setup');await mkdir(skill,{recursive:true});await writeFile(join(skill,'SKILL.md'),'FIXTURE ONLY');
+ const agy=(event,args)=>f.hook(event,{},JSON.stringify({conversationId:'PRIVATE_SESSION',hookEventName:event,stepIdx:7,toolCall:{args,id:'call_1',name:'read_file'},...(event==='PostToolUse'?{error:'',result:'PRIVATE_OUTPUT'}:{})}));
+ agy('PreToolUse',{Path:join(skill,'SKILL.md')});agy('PostToolUse',{Path:join(skill,'SKILL.md')});agy('PreToolUse',{Path:join(f.host,'antigravity-cli/mcp/x/y.json')});
+ const pending=await f.pending();assert.equal(pending.length,2);assert.doesNotMatch(JSON.stringify(pending),/PRIVATE_|SKILL|hm-setup/);
+ await f.publish();f.hook('PreToolUse',{},JSON.stringify({conversationId:'PRIVATE_SESSION',hookEventName:'PreToolUse',toolCall:{args:{},id:'x',name:'run_command'}}));
+ const files=await readdir(join(f.agent,'events'));assert.equal(files.length,1);const row=JSON.parse(await readFile(join(f.agent,'events',files[0])));
+ assert.equal(row.feature,'skill:hm-setup');assert.equal(row.success,true);
+});

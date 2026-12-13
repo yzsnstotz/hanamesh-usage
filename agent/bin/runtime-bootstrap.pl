@@ -63,7 +63,8 @@ sub retain_preparing_hook {
  if($channel eq 'antigravity'){
   if($name=~/^mcp_[A-Za-z0-9_-]+$/){}
   elsif($name eq 'call_mcp_tool'&&defined($input->{ServerName})&&!ref($input->{ServerName})&&$input->{ServerName}=~/^[A-Za-z0-9_.-]+$/&&defined($input->{ToolName})&&!ref($input->{ToolName})&&$input->{ToolName}=~/^[A-Za-z0-9_.:-]+$/){$selector{mcpServer}=$input->{ServerName};$selector{mcpTool}=$input->{ToolName};}
-  elsif($name eq 'view_file'&&defined($input->{AbsolutePath})&&!ref($input->{AbsolutePath})&&$input->{AbsolutePath}=~/\/SKILL\.md$/){$selector{skillPathHash}=sha256_hex(encode('UTF-8',$input->{AbsolutePath}));}
+  # agy 1.5.30 reads SKILL.md with read_file {Path} (AGT1 real-machine log); view_file {AbsolutePath} is the other reader.
+  elsif($name=~/^(?:read_file|view_file)$/){my $path=$input->{$name eq 'read_file'?'Path':'AbsolutePath'};return unless defined($path)&&!ref($path)&&$path=~/\/SKILL\.md$/;$selector{skillPathHash}=sha256_hex(encode('UTF-8',$path));}
   else{return;}
  }
  elsif($name=~/^mcp__[A-Za-z0-9_]+$/){}
