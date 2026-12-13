@@ -85,11 +85,13 @@ sub retain_preparing_hook {
 }
 retain_preparing_hook();
 my $is_session=$action eq 'hook'&&grep {$ARGV[$_] eq '--event'&&($ARGV[$_+1]//'') eq 'SessionStart'} 0..$#ARGV;
-my $session;
+my $session;my $agy_conversation;
+# Antigravity Stop while Node is not ready: the turn boundary cannot be recorded, so the next turn's start becomes unknown.
+if($action eq 'hook'&&host_channel() eq 'antigravity'&&grep {$ARGV[$_] eq '--event'&&($ARGV[$_+1]//'') eq 'Stop'} 0..$#ARGV){my $raw;{local $/;$raw=<STDIN>;}my $v=native_payload(eval{$json->decode($raw//'')});$agy_conversation=$v->{session_id} if ref($v) eq 'HASH';}
 if($is_session){
  # Only SessionStart control metadata, never a tool hook payload. Retain only a digest.
  my $selector=IO::Select->new(\*STDIN);my $raw='';my $limit=time()+0.10;
- while(length($raw)<65536&&time()<$limit&&$selector->can_read(0.01)){my $n=sysread(STDIN,my $chunk,4096);last unless $n;$raw.=$chunk;my $v=native_payload(eval{$json->decode($raw)});if(ref($v) eq 'HASH'){if(defined($v->{session_id})&&!ref($v->{session_id})&&length($v->{session_id})>0&&length($v->{session_id})<=1024){my $channel=host_channel();$session=sha256_hex(encode('UTF-8',$channel.'|'.$v->{session_id}));}last;}}
+ while(length($raw)<65536&&time()<$limit&&$selector->can_read(0.01)){my $n=sysread(STDIN,my $chunk,4096);last unless $n;$raw.=$chunk;my $v=native_payload(eval{$json->decode($raw)});if(ref($v) eq 'HASH'){if(defined($v->{session_id})&&!ref($v->{session_id})&&length($v->{session_id})>0&&length($v->{session_id})<=1024){my $channel=host_channel();$agy_conversation=$v->{session_id} if $channel eq 'antigravity';$session=sha256_hex(encode('UTF-8',$channel.'|'.$v->{session_id}));}last;}}
 }
 safe_paths();make_path("$cache/bin","$cache/sessions",{mode=>0700});safe_paths();
 my $new_session=0;my $first_session=0;
@@ -140,6 +142,11 @@ if(flock($lock,LOCK_EX|LOCK_NB)){
 # Closing the parent reference leaves the forked producer's OS lock held; never LOCK_UN across fork.
 close $lock;
 sub emit_notice {my $s=public_state();print $json->encode({systemMessage=>$s->{runtime}{message}})."\n";}
+if($action eq 'hook'&&host_channel() eq 'antigravity'){
+ if(defined($agy_conversation)&&!ref($agy_conversation)&&length($agy_conversation)){my $home=$ENV{HANAMESH_AGENT_HOME}//"$shared/agent/usage";unlink("$home/stops/".sha256_hex($json->encode(['antigravity',$agy_conversation])).'.json');}
+ # Documented no-op replies (https://antigravity.google/docs/hooks/): PreToolUse requires a decision; others return {}. No preparation notice enters the conversation.
+ my $pre=grep {$ARGV[$_] eq '--event'&&($ARGV[$_+1]//'') eq 'PreToolUse'} 0..$#ARGV;print $json->encode($pre?{decision=>'allow'}:{})."\n";exit 0;
+}
 if($action eq 'hook'){emit_notice() if $is_session&&($new_session||!defined($session));exit 0;}
 if($action eq 'mcp'||$action eq 'mcp-ready'){
  my $initialized=0;my $selector=IO::Select->new(\*STDIN);my $line='';

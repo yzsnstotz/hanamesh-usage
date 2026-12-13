@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash,generateKeyPairSync,sign,verify} from 'node:crypto';
-import {mkdir,writeFile} from 'node:fs/promises';
+import {mkdir,writeFile,copyFile,readFile} from 'node:fs/promises';
+import {spawnSync} from 'node:child_process';
+import {root as codeRoot} from './fixtures/helpers.mjs';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {agentHome} from './fixtures/agent.mjs';
@@ -9,7 +11,7 @@ import {hostContext} from '../lib/agent/runtime.mjs';
 import {installedPlugins} from '../lib/agent/inventory.mjs';
 import {projectHook,hookCallIdentity} from '../lib/agent/project.mjs';
 import {projectPreparation} from '../lib/agent/preparation.mjs';
-import {antigravityHookPayload,antigravityRoute} from '../lib/agent/antigravity.mjs';
+import {antigravityHookPayload,antigravityHookReply,antigravityRoute} from '../lib/agent/antigravity.mjs';
 import {transcriptLocator,readComputeTurns} from '../lib/agent/transcript.mjs';
 import {AgentStore} from '../lib/agent/store.mjs';
 import {uploadOnce} from '../lib/agent/upload.mjs';
@@ -69,19 +71,30 @@ test('model names resolve to price-table routes; effort variants price as their 
 const varint = n => { const out = []; let v = BigInt(n); do { let b = Number(v & 0x7fn); v >>= 7n; if (v) b |= 0x80; out.push(b); } while (v); return Buffer.from(out); };
 const num = (field, value) => Buffer.concat([varint(field << 3), varint(value)]);
 const msg = (field, ...parts) => { const body = Buffer.concat(parts.map(p => typeof p === 'string' ? Buffer.from(p) : p)); return Buffer.concat([varint(field << 3 | 2), varint(body.length), body]); };
-const usage = ({input, output, think = 0, read = 0, write = 0, id}) => Buffer.concat([num(2, input), num(3, output + think), num(4, write), num(5, read), num(9, think), num(10, output), ...(id ? [msg(11, id)] : [])]);
-function gen({seconds, model = 'Gemini 3.8 Flash (High)', retries = [], ...counts}) {
-  return msg(1, msg(4, usage(counts)), msg(9, msg(4, num(1, Math.floor(clock / 1000) + seconds))), msg(21, model), ...retries.map(r => msg(17, msg(2, usage(r)))));
+const usage = ({input, output, think = 0, read = 0, write = 0, id, message}) => Buffer.concat([num(2, input), num(3, output + think), num(4, write), num(5, read), num(9, think), num(10, output), ...(id ? [msg(11, id)] : []), ...(message ? [msg(7, message)] : [])]);
+const stamp = seconds => msg(4, num(1, Math.floor(clock / 1000) + seconds));
+function gen({seconds, model = 'Gemini 3.8 Flash (High)', retries = [], steps = [], ...counts}) {
+  return Buffer.concat([msg(1, msg(4, usage(counts)), msg(9, stamp(seconds)), msg(21, model), ...retries.map(r => msg(17, msg(2, usage(r))))), ...steps.map(step => num(2, step))]);
 }
-async function conversation(home, rows) {
-  const dir = join(home, 'antigravity-cli', 'conversations');
+// CortexStepMetadata layout (ccusage parse_step_metadata): #9 usage, #24 model info {#12 name}, #8 time.
+const step = ({seconds, model = 'Gemini 3.8 Flash (High)', ...counts}) => Buffer.concat([msg(9, usage(counts)), msg(24, msg(12, model)), msg(8, num(1, Math.floor(clock / 1000) + seconds))]);
+async function conversation(home, rows, {root = 'antigravity-cli', steps = []} = {}) {
+  const dir = join(home, root, 'conversations');
   await mkdir(dir, {recursive:true});
   const db = new DatabaseSync(join(dir, cid + '.db'));
-  db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)');
+  db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB); CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB)');
   const insert = db.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)');
   rows.forEach((row, idx) => insert.run(idx, row));
+  const insertStep = db.prepare('INSERT INTO steps (idx, metadata) VALUES (?, ?)');
+  steps.forEach(([idx, row]) => insertStep.run(idx, row));
   db.close();
+  return join(dir, cid + '.db');
 }
+const locatorOf = () => transcriptLocator({session_id:cid}, 'antigravity');
+const turnOf = async (home, startedAfter, stoppedAt = at(7)) => {
+  const locator = locatorOf();
+  return readComputeTurns(home, 'antigravity', locator, new Map([['a'.repeat(64), {occurredAt:at(3), transcript:{...locator, startedAfter, stoppedAt}}]]));
+};
 
 test('a Stop-closed window sums its generations once; input is already uncached, retry mirrors and repeated responses are dropped',async t=>{
   const home = await agentHome(t, 'agy-compute-');
@@ -114,11 +127,12 @@ test('Antigravity sender signs use, install and compute with the antigravity cha
   await conversation(home, [gen({seconds:3, input:11, output:4, read:2, id:'r1'})]);
   const store = new AgentStore(agent);
   const locator = transcriptLocator({session_id:cid}, 'antigravity');
-  assert.equal(await store.lastStop(locator.sessionKey), null);
+  assert.equal(await store.antigravityBoundary(locator.sessionKey), null);
+  await store.startAntigravityTurn(locator.sessionKey, at(1));
   const row = {factId:'b'.repeat(64), channel:'antigravity', pluginId:'example@antigravity', feature:'mcp:probe', disposition:'attributed', success:true, occurredAt:at(2)};
-  await store.observe(row, row, true, {transcript:{...locator, startedAfter:null}});
+  await store.observe(row, row, true, {transcript:{...locator, startedAfter:at(1)}});
   await store.observeAntigravityStop(locator.sessionKey, at(5));
-  assert.equal(await store.lastStop(locator.sessionKey), at(5));
+  assert.equal(await store.antigravityBoundary(locator.sessionKey), at(5));
   const keys = generateKeyPairSync('ed25519'), deviceId = createHash('sha256').update(keys.publicKey.export({format:'der', type:'spki'}).subarray(-32)).digest('base64url');
   const consentId = '11111111-1111-4111-8111-111111111111';
   const settings = {version:1, uploadIntervalMs:60000, catalogRefreshMs:1000, backfillWindowDays:30, countUnconfirmedCalls:false, computeMaxTokensPerEvent:10000};
@@ -145,5 +159,80 @@ test('Antigravity sender signs use, install and compute with the antigravity cha
   assert.equal(compute.inputTokens.value, 11); assert.equal(compute.cacheReadTokens.value, 2); assert.equal(compute.outputTokens.value, 4);
   assert.doesNotMatch(JSON.stringify(posted), /30000000-0000-4000-8000-000000000003|r1/);
   await store.withdraw();
-  assert.equal(await store.lastStop(locator.sessionKey), null);
+  assert.equal(await store.antigravityBoundary(locator.sessionKey), null);
+});
+
+test('the hook replies the documented no-op on stdout: PreToolUse allows, every other event returns {}',()=>{
+  assert.deepEqual(JSON.parse(antigravityHookReply('PreToolUse')), {decision:'allow'});
+  for (const event of ['PostToolUse','SessionStart','Stop']) assert.deepEqual(JSON.parse(antigravityHookReply(event)), {});
+});
+
+test('probe: a turn whose start is unknown is not reported; with a known start only its own 10 tokens count, never 1010',async t=>{
+  const home = await agentHome(t, 'agy-probe-');
+  await conversation(home, [gen({seconds:1, input:1000, output:0, id:'old'}), gen({seconds:5, input:10, output:0, id:'now'})]);
+  assert.deepEqual(await turnOf(home, null), []);                 // no SessionStart/Stop boundary, withdrawn, or pruned
+  const [turn] = await turnOf(home, at(3));
+  assert.equal(turn.compute.inputTokens, 10); assert.equal(turn.compute.calls, 1);
+});
+
+test('the store closes only calls opened after the current boundary; a lost Stop leaves the next turn unknown',async t=>{
+  const agent = await agentHome(t, 'agy-boundary-'), store = new AgentStore(agent), locator = locatorOf();
+  const row = id => ({factId:id.repeat(64), channel:'antigravity', pluginId:'example@antigravity', feature:'mcp:probe', disposition:'attributed', success:true, occurredAt:at(2)});
+  await store.observe(row('a'), row('a'), true, {transcript:{...locator, startedAfter:null}});     // opened before any boundary
+  await store.startAntigravityTurn(locator.sessionKey, at(1));
+  await store.observe(row('b'), row('b'), true, {transcript:{...locator, startedAfter:at(1)}});
+  await store.observeAntigravityStop(locator.sessionKey, at(4));
+  const closed = Object.fromEntries((await store.rows()).map(r => [r.factId[0], r.transcript.stoppedAt ?? null]));
+  assert.deepEqual(closed, {a:null, b:at(4)});
+  // A Stop that could not be recorded forgets the boundary: the next call's turn start is unknown.
+  await store.observe(row('c'), row('c'), true, {transcript:{...locator, startedAfter:at(4)}});
+  await store.forgetAntigravityBoundary(locator.sessionKey);
+  assert.equal(await store.antigravityBoundary(locator.sessionKey), null);
+  await store.observeAntigravityStop(locator.sessionKey, at(9));
+  assert.equal((await store.rows()).find(r => r.factId[0] === 'c').transcript.stoppedAt, undefined);
+});
+
+test('ccusage dedupe: an id-less retry mirror, a backup copy and a step row of the same call are each counted once',async t=>{
+  const home = await agentHome(t, 'agy-dedupe-');
+  const path = await conversation(home, [
+    gen({seconds:3, input:100, output:20, retries:[{input:100, output:20}], steps:[7]}),          // mirror without identity
+    gen({seconds:4, input:40, output:4, message:'m-1'}),
+    gen({seconds:5, input:0, output:0, id:'zero'}),                                                 // not token-bearing
+  ], {steps:[[7, step({seconds:3, input:100, output:20})], [8, step({seconds:6, input:5, output:1, message:'m-2'})]]});
+  await mkdir(join(home, 'antigravity-backup', 'conversations'), {recursive:true});
+  await copyFile(path, join(home, 'antigravity-backup', 'conversations', cid + '.db'));
+  const [turn, ...rest] = await turnOf(home, at(2));
+  assert.equal(rest.length, 0);
+  assert.equal(turn.compute.calls, 3);                     // gen/step 7, m-1, step-only m-2; zero row skipped
+  assert.equal(turn.compute.inputTokens, 145); assert.equal(turn.compute.outputTokens, 25);
+});
+
+test('one undecodable row is skipped alone; the rest of the conversation still counts',async t=>{
+  const home = await agentHome(t, 'agy-bad-row-');
+  await conversation(home, [Buffer.from([0x0a, 0x7f, 0x01]), gen({seconds:4, input:9, output:1, id:'ok'})]);
+  const [turn] = await turnOf(home, at(2));
+  assert.equal(turn.compute.inputTokens, 9);
+});
+
+test('real hook process: SessionStart marks the start, calls carry it, Stop closes the turn, every reply is the documented no-op',async t=>{
+  const home = await agentHome(t, 'agy-hook-'), gemini = join(home, '.gemini'), core = join(home, 'core.mjs'), agent = join(home, 'usage');
+  await mkdir(join(gemini, 'config/plugins/target/skills/review'), {recursive:true});
+  await writeFile(join(gemini, 'config/plugins/target/mcp_config.json'), JSON.stringify({mcpServers:{echo:{command:'node'}}}));
+  await writeFile(core, `for await(const c of process.stdin){};console.log(JSON.stringify({result:{agentProtocolVersion:2,deviceId:null,consent:{state:'withheld',changedAt:null,consentId:null,authorization:null}}}));`);
+  const env = {HOME:home, PATH:process.env.PATH, HANAMESH_SHARED_HOME:join(home, 'shared'), HANAMESH_AGENT_HOME:agent, HANAMESH_CORE_AGENT_CLI:core, HANAMESH_AGENT_CHANNEL:'antigravity'};
+  const run = (event, name, args, extra) => {
+    const p = spawnSync(process.execPath, [join(codeRoot, 'lib/agent/hook.mjs'), '--event', event], {env, input:JSON.stringify(name ? hook(event, name, args, extra) : {hookEventName:event, conversationId:cid}), encoding:'utf8'});
+    assert.equal(p.status, 0, p.stderr); return JSON.parse(p.stdout);
+  };
+  assert.deepEqual(run('SessionStart'), {});
+  assert.deepEqual(run('PreToolUse', 'run_command', {CommandLine:'ls'}), {decision:'allow'});   // unrelated tool: no record, still a decision
+  assert.deepEqual(run('PreToolUse', 'mcp_target_echo_ping', {}), {decision:'allow'});
+  assert.deepEqual(run('PostToolUse', 'mcp_target_echo_ping', {}, {result:'ok'}), {});
+  assert.deepEqual(run('Stop'), {});
+  const store = new AgentStore(agent), rows = await store.rows();
+  assert.equal(rows.length, 1);
+  const {startedAfter, stoppedAt} = rows[0].transcript;
+  assert.ok(startedAfter && stoppedAt && startedAfter < stoppedAt);
+  assert.equal(await store.antigravityBoundary(locatorOf().sessionKey), stoppedAt);
+  assert.doesNotMatch(JSON.stringify(rows) + await readFile(join(agent, 'stops', locatorOf().sessionKey + '.json'), 'utf8'), /30000000|call-/);
 });

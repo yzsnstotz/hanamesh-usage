@@ -211,7 +211,7 @@ export async function readComputeTurns(home, channel, locator, wanted, stoppedAt
     const lines = jsonl(path);
     return await (channel === 'claude' ? readClaude(lines, locator.sessionKey, wanted, stoppedAt) : readCodex(lines, locator.sessionKey, wanted));
   } catch (error) {
-    if (['ENOENT','ENOTDIR','EACCES','EPERM','ELOOP','ERR_SQLITE_ERROR','AGENT_TRANSCRIPT_LINE_TOO_LONG','AGENT_PROTO_TRUNCATED','AGENT_PROTO_INVALID'].includes(error?.code ?? error?.message)
+    if (['ENOENT','ENOTDIR','EACCES','EPERM','ELOOP','AGENT_TRANSCRIPT_LINE_TOO_LONG'].includes(error?.code ?? error?.message)
       || error instanceof SyntaxError) return [];
     throw Error('AGENT_TRANSCRIPT_READ_FAILED');
   }

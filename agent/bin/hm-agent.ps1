@@ -343,6 +343,16 @@ try {
       } catch { $failureLine=$_.InvocationInfo.ScriptLineNumber;$nativeError=$_.Exception.InnerException.NativeErrorCode;$lease=Lease;if($lease){try{$s=Read-State;if($s.token -eq $initial.token -and $s.code -eq 'RUNTIME_PREPARING'){$s.startFailurePhase=$launchPhase;$s.startFailureLine=$failureLine;$s.nativeErrorCode=$nativeError;$s.code='RUNTIME_PREPARER_START_FAILED';$s.phase='failed';$s.finishedAt=[DateTime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");Atomic-JSON $statePath $s}}finally{$lease.Dispose()}} }
     }
   }
+  if($Action -eq 'hook' -and $channel -eq 'antigravity'){
+    # SessionStart/Stop while Node is not ready: the turn boundary cannot be recorded, so the next turn's start becomes unknown.
+    if($event -in @('SessionStart','Stop') -and $payload.session_id -is [string] -and $payload.session_id.Length -gt 0){
+      $boundary=Join-Path $agentHome ('stops/'+(Hash-Text (ConvertTo-HanaMeshCallIdentity @('antigravity',$payload.session_id)))+'.json')
+      if(Test-Path -LiteralPath $boundary){[IO.File]::Delete($boundary)}
+    }
+    # Documented no-op replies (https://antigravity.google/docs/hooks/): PreToolUse requires a decision; others return {}.
+    if($event -eq 'PreToolUse'){'{"decision":"allow"}'}else{'{}'}
+    exit 0
+  }
   if($Action -eq 'hook'){
     if($isSession -and ($newSession -or !$payload.session_id)){@{systemMessage=(Public-State).runtime.message}|ConvertTo-Json -Compress}
     exit 0

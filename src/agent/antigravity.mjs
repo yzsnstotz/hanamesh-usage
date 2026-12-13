@@ -18,30 +18,34 @@ export function antigravityHookPayload(payload) {
   };
 }
 
+/** The documented no-op reply: PreToolUse requires `decision`, and "allow" delegates to the next hook or the
+ * default policy; PostToolUse returns {} to leave the tool output unchanged (https://antigravity.google/docs/hooks/). */
+export const antigravityHookReply = event => JSON.stringify(event === 'PreToolUse' ? {decision:'allow'} : {});
+
 /** Local conversation stores of the App, CLI, IDE and ACP surfaces (ccusage adapters/antigravity/src/paths.rs). */
 const conversationRoots = ['antigravity', 'antigravity-cli', 'antigravity-ide', 'antigravity-backup', 'antigravity-acp'];
 const conversationFile = /^([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.db$/i;
 const maxDatabaseBytes = 512 * 1024 * 1024;
 
-/** The raw conversation id is never stored; the database is found by its keyed name, like a Codex rollout. */
-async function conversationDatabase(home, sessionKey) {
-  const base = await realpath(home), matches = [];
+/** The raw conversation id is never stored; databases are found by keyed name, like a Codex rollout. A conversation
+ * can exist in several roots (e.g. antigravity-backup); all are read and de-duplicated by identity, as ccusage does. */
+async function conversationDatabases(home, sessionKey) {
+  const base = await realpath(home), found = [];
   for (const name of conversationRoots) {
     const root = join(base, name, 'conversations');
     let items;
     try { items = await readdir(root, {withFileTypes:true}); } catch (error) { if (['ENOENT','ENOTDIR'].includes(error.code)) continue; throw error; }
     for (const item of items) {
       const id = item.isFile() && conversationFile.exec(item.name)?.[1].toLowerCase();
-      if (id && computeKey('antigravity', id) === sessionKey) matches.push(join(root, item.name));
+      if (!id || computeKey('antigravity', id) !== sessionKey) continue;
+      const canonical = await realpath(join(root, item.name)), within = relative(base, canonical);
+      if (isAbsolute(within) || within.startsWith('..' + sep) || basename(canonical) !== item.name) continue;
+      const handle = await open(canonical, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      try { const entry = await handle.stat(); if (entry.isFile() && entry.size && entry.size <= maxDatabaseBytes) found.push(canonical); }
+      finally { await handle.close(); }
     }
   }
-  if (matches.length !== 1) return null;
-  const canonical = await realpath(matches[0]), within = relative(base, canonical);
-  if (isAbsolute(within) || within.startsWith('..' + sep) || basename(canonical) !== basename(matches[0])) return null;
-  const handle = await open(canonical, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  try { const entry = await handle.stat(); if (!entry.isFile() || !entry.size || entry.size > maxDatabaseBytes) return null; }
-  finally { await handle.close(); }
-  return canonical;
+  return found;
 }
 
 // Unlabeled protobuf; field numbers follow ccusage adapters/antigravity/src/parser/proto.rs (MIT, ad7c3f7).
@@ -79,30 +83,62 @@ const lastText = (list, number) => { const row = list.findLast(item => item.numb
 function modelUsage(bytes) {
   const f = fields(bytes);
   const reasoning = lastVarint(f, 9) ?? 0, visible = lastVarint(f, 10) ?? 0;
+  // Identity keys follow ccusage ModelUsage::identity_keys: response #11, provider message #12, message #7.
+  const identities = [[11,'response'],[12,'provider'],[7,'message']].map(([n, kind]) => { const v = lastText(f, n); return v && `${kind}:${v}`; }).filter(Boolean);
   return {
     modelId:lastVarint(f, 1), inputTokens:lastVarint(f, 2) ?? 0, outputTokens:Math.max(lastVarint(f, 3) ?? 0, visible + reasoning),
-    cacheWriteTokens:lastVarint(f, 4) ?? 0, cacheReadTokens:lastVarint(f, 5) ?? 0, reasoningTokens:reasoning,
-    responseId:lastText(f, 11) ?? lastText(f, 12) ?? lastText(f, 7),
+    cacheWriteTokens:lastVarint(f, 4) ?? 0, cacheReadTokens:lastVarint(f, 5) ?? 0, reasoningTokens:reasoning, identities,
   };
 }
-const sameCounts = (a, b) => ['modelId','inputTokens','outputTokens','cacheWriteTokens','cacheReadTokens','reasoningTokens'].every(key => a[key] === b[key]);
+const counts = ['inputTokens','outputTokens','cacheWriteTokens','cacheReadTokens','reasoningTokens'];
+const tokenBearing = usage => counts.some(key => usage[key] > 0);
+// ccusage is_mirror_of: same counts and the retry's identities are a subset of the primary's (an empty set included).
+const mirrors = (retry, primary) => retry.modelId === primary.modelId && counts.every(key => retry[key] === primary[key])
+  && retry.identities.every(id => primary.identities.includes(id));
+function withoutMirror(primary, retries) {
+  const index = primary ? retries.findIndex(row => mirrors(row, primary)) : -1;
+  if (index >= 0) retries.splice(index, 1);
+  return [primary, ...retries].filter(Boolean);
+}
 
 function timestamp(bytes) {
   const f = fields(bytes), seconds = lastVarint(f, 1);
   return seconds > 0 ? seconds * 1000 + Math.floor(Math.min(lastVarint(f, 2) ?? 0, 999999999) / 1e6) : null;
 }
+function stepIndices(root) {
+  const out = [];
+  for (const item of root) if (item.number === 2) {
+    if (item.value !== undefined) out.push(Number(item.value));
+    else out.push(...packedVarints(item.bytes));
+  }
+  return out;
+}
+function packedVarints(bytes) {
+  const out = []; let at = 0;
+  while (at < bytes.length) { let value = 0, shift = 0, byte; do { if (at >= bytes.length) return out; byte = bytes[at++]; value += (byte & 0x7f) * 2 ** shift; shift += 7; } while (byte & 0x80); out.push(value); }
+  return out;
+}
 
-/** GeneratorMetadata: #1 ChatModel { #4 usage, #17 retries {#2 usage}, #9 generation {#4 time}, #19/#21 model }. */
+/** GeneratorMetadata (gen_metadata.data): #1 ChatModel { #4 usage, #17 retries {#2 usage}, #9 generation {#4 time},
+ * #19/#21 model, #3 enum }, root #2 step indices (ccusage parse_generator_metadata). */
 function generation(bytes) {
-  const chat = firstBytes(fields(bytes), 1);
+  const root = fields(bytes), chat = firstBytes(root, 1);
   if (!chat) throw Error('AGENT_PROTO_INVALID');
   const f = fields(chat), primary = firstBytes(f, 4) ? modelUsage(firstBytes(f, 4)) : null;
   const retries = allBytes(f, 17).map(row => firstBytes(fields(row), 2)).filter(Boolean).map(modelUsage);
-  // Antigravity repeats the primary attempt once in its retry list (ccusage #2027).
-  const mirror = primary ? retries.findIndex(row => sameCounts(row, primary) && row.responseId === primary.responseId) : -1;
-  if (mirror >= 0) retries.splice(mirror, 1);
   const info = firstBytes(f, 9), time = info && firstBytes(fields(info), 4);
-  return {model:lastText(f, 19) ?? lastText(f, 21) ?? antigravityEnumModel(lastVarint(f, 3)), time:time ? timestamp(time) : null, usages:[primary, ...retries].filter(Boolean)};
+  return {model:lastText(f, 19) ?? lastText(f, 21) ?? antigravityEnumModel(lastVarint(f, 3)), time:time ? timestamp(time) : null,
+    steps:stepIndices(root), usages:withoutMirror(primary, retries)};
+}
+/** CortexStepMetadata (steps.metadata): #9 usage, #28 retries {#2 usage}, #24 model info {#12/#8 name, #1 enum},
+ * #8 or #1 time (ccusage parse_step_metadata). */
+function stepMetadata(bytes) {
+  const f = fields(bytes), primary = firstBytes(f, 9) ? modelUsage(firstBytes(f, 9)) : null;
+  const retries = allBytes(f, 28).map(row => firstBytes(fields(row), 2)).filter(Boolean).map(modelUsage);
+  const info = firstBytes(f, 24), model = info ? fields(info) : [];
+  const time = firstBytes(f, 8) ?? firstBytes(f, 1);
+  return {model:lastText(model, 12) ?? lastText(model, 8) ?? antigravityEnumModel(lastVarint(model, 1)), time:time ? timestamp(time) : null,
+    usages:withoutMirror(primary, retries)};
 }
 
 // Display names, internal ids and placeholders map to LiteLLM base ids (ccusage parser/model.rs, MIT, ad7c3f7).
@@ -136,53 +172,89 @@ export function antigravityRoute(raw) {
   return provider && computeRouteId(model, 128) ? {provider, model} : null;
 }
 
-/** A turn is one agent execution: the plugin calls after the previous Stop, closed by the next Stop hook.
- * Every model generation of the conversation inside that window is the turn's compute. */
-export async function readAntigravityTurns(home, locator, wanted) {
-  const path = await conversationDatabase(home, locator.sessionKey);
-  if (!path) return [];
+function rowsOf(db, table, column) {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) return [];
+  return db.prepare(`SELECT idx, ${column} AS data FROM ${table} WHERE ${column} IS NOT NULL ORDER BY idx ASC`).iterate();
+}
+
+/** Usage events of every database of the conversation, merged by any shared identity (ccusage deduplicate_events). */
+async function conversationUsage(home, sessionKey) {
   const {DatabaseSync} = await sqlite();
-  const db = new DatabaseSync(path, {readOnly:true});
-  let rows;
-  try {
-    const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gen_metadata'").get();
-    if (!table) return [];
-    rows = db.prepare('SELECT idx, data FROM gen_metadata ORDER BY idx ASC').all();
-  } finally { db.close(); }
-  const calls = new Map();
-  let current = null;
-  for (const row of rows) {
-    const value = generation(row.data);
-    if (value.model) current = value.model;
-    if (value.time === null) continue;
-    value.usages.forEach((usage, index) => {
-      const key = usage.responseId ? computeKey('antigravity', locator.sessionKey, usage.responseId) : computeKey('antigravity', locator.sessionKey, row.idx, index);
-      const previous = calls.get(key);
-      if (!previous || usage.inputTokens + usage.outputTokens > previous.usage.inputTokens + previous.usage.outputTokens) calls.set(key, {usage, time:value.time, model:value.model ?? current});
-    });
+  const events = [];
+  for (const path of await conversationDatabases(home, sessionKey)) {
+    let db;
+    try { db = new DatabaseSync(path, {readOnly:true}); } catch (error) { if (error?.code === 'ERR_SQLITE_ERROR') continue; throw error; }
+    try {
+      // ccusage parse_sqlite_file: steps are read only beside gen_metadata; an undecodable row is skipped alone.
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gen_metadata'").get()) continue;
+      const decode = (table, column, parse) => { const out = []; for (const row of rowsOf(db, table, column)) { try { out.push({idx:row.idx, value:parse(row.data)}); } catch {} } return out; };
+      const generations = decode('gen_metadata', 'data', generation), steps = decode('steps', 'metadata', stepMetadata);
+      const stepRows = steps.map(({idx, value}) => ({value, fallback:[`step:${idx}`], model:value.model}));
+      let current = null;
+      const generationRows = generations.map(({idx, value}) => {
+        current = value.model ?? antigravityEnumModel(value.usages[0]?.modelId) ?? current;
+        return {value, fallback:value.steps.length ? value.steps.map(index => `step:${index}`) : [`gen:${idx}`], model:current};
+      });
+      const lastModel = generations.findLast(({value}) => value.model)?.value.model ?? null;
+      // Undated usage takes the earliest time known for any of its identities (ccusage identity_timestamps).
+      const known = new Map();
+      for (const {value, fallback} of [...stepRows, ...generationRows]) if (value.time !== null)
+        for (const id of [...fallback, ...value.usages.flatMap(usage => usage.identities)]) known.set(id, Math.min(known.get(id) ?? Infinity, value.time));
+      const push = (rows, stepTable) => { for (const {value, fallback, model} of rows) value.usages.forEach((usage, index) => {
+        if (!tokenBearing(usage)) return; // ccusage is_token_bearing
+        const own = index === 0 ? fallback : []; // retries carry only their own identities (ccusage)
+        const identities = usage.identities.length ? usage.identities : own;
+        const time = value.time ?? [...identities, ...own].map(id => known.get(id)).find(time => time !== undefined) ?? null;
+        if (time === null) return;
+        events.push({usage, time, model:antigravityRoute(antigravityEnumModel(usage.modelId)) ?? antigravityRoute(stepTable ? model ?? lastModel : model), identities});
+      }); };
+      push(stepRows, true); push(generationRows, false);
+    } catch (error) {
+      if (error?.code !== 'ERR_SQLITE_ERROR') throw error;
+    } finally { db.close(); }
   }
+  const merged = [], byIdentity = new Map();
+  for (const event of events) {
+    const targets = [...new Set(event.identities.map(id => byIdentity.get(id)).filter(target => target !== undefined))];
+    let target = targets[0];
+    if (!target) { target = {usage:{...event.usage}, time:event.time, model:event.model, identities:new Set()}; merged.push(target); }
+    for (const other of [...targets.slice(1), event]) {
+      for (const key of counts) target.usage[key] = Math.max(target.usage[key], other.usage[key]);
+      if (other.time !== null && (target.time === null || other.time < target.time)) target.time = other.time;
+      target.model ??= other.model;
+      for (const id of other.identities) target.identities.add(id);
+      if (other !== event) merged.splice(merged.indexOf(other), 1);
+    }
+    for (const id of target.identities) byIdentity.set(id, target);
+  }
+  return merged;
+}
+
+/** A turn is one agent execution: the plugin calls after a known boundary (SessionStart or the previous Stop),
+ * closed by the next Stop hook. A turn whose start is unknown is not reported, so earlier history is never added. */
+export async function readAntigravityTurns(home, locator, wanted) {
   const groups = new Map();
   for (const [factId, row] of wanted) {
     const {startedAfter = null, stoppedAt = null} = row.transcript ?? {};
-    if (!stoppedAt || row.transcript.sessionKey !== locator.sessionKey) continue;
-    const key = computeKey('antigravity', locator.sessionKey, startedAfter ?? '', stoppedAt);
+    if (!startedAfter || !stoppedAt || row.transcript.sessionKey !== locator.sessionKey) continue;
+    const key = computeKey('antigravity', locator.sessionKey, startedAfter, stoppedAt);
     if (!groups.has(key)) groups.set(key, {turnKey:key, startedAfter, stoppedAt, facts:new Set()});
     groups.get(key).facts.add(factId);
   }
+  if (!groups.size) return [];
+  const events = await conversationUsage(home, locator.sessionKey);
   const turns = [];
   for (const turn of groups.values()) {
-    const from = turn.startedAfter ? Date.parse(turn.startedAfter) : -Infinity, to = Date.parse(turn.stoppedAt);
-    const inside = [...calls].filter(([, call]) => call.time > from && call.time <= to);
+    const from = Date.parse(turn.startedAfter), to = Date.parse(turn.stoppedAt);
+    const inside = events.filter(event => event.time !== null && event.time > from && event.time <= to);
     if (!inside.length) continue;
-    const usages = inside.map(([, call]) => {
-      const route = antigravityRoute(antigravityEnumModel(call.usage.modelId)) ?? antigravityRoute(call.model);
-      return route && {...route, inputTokens:tokenCount(call.usage.inputTokens), outputTokens:tokenCount(call.usage.outputTokens),
-        reasoningTokens:tokenCount(call.usage.reasoningTokens), cacheReadTokens:tokenCount(call.usage.cacheReadTokens),
-        cacheWriteTokens:tokenCount(call.usage.cacheWriteTokens), cacheWrite5mTokens:null, cacheWrite1hTokens:null};
-    });
+    const usages = inside.map(({usage, model}) => model && {...model, inputTokens:tokenCount(usage.inputTokens), outputTokens:tokenCount(usage.outputTokens),
+      reasoningTokens:tokenCount(usage.reasoningTokens), cacheReadTokens:tokenCount(usage.cacheReadTokens),
+      cacheWriteTokens:tokenCount(usage.cacheWriteTokens), cacheWrite5mTokens:null, cacheWrite1hTokens:null});
     // An unpriced or mixed-model turn is not reported (Claude/Codex rule: never merge tariffs).
     const compute = usages.every(Boolean) ? sumComputeUsage(usages) : null;
-    if (compute) turns.push({turnKey:turn.turnKey, occurredAt:new Date(to).toISOString(), facts:turn.facts, callKeys:inside.map(([key]) => key), compute});
+    const callKeys = inside.map(event => computeKey('antigravity', locator.sessionKey, [...event.identities].sort()[0] ?? ''));
+    if (compute) turns.push({turnKey:turn.turnKey, occurredAt:new Date(to).toISOString(), facts:turn.facts, callKeys, compute});
   }
   return turns;
 }

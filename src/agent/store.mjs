@@ -75,17 +75,26 @@ export class AgentStore {
       await atomicJSON(join(this.dir,latest.factId+'.json'),{...latest,transcript:{...latest.transcript,stoppedAt}});
     });
   }
-  /** Antigravity hooks carry no turn id: a Stop closes every open call of the conversation and starts the next window. */
-  async lastStop(sessionKey){if(!/^[a-f0-9]{64}$/.test(sessionKey))throw Error('AGENT_FACT_INVALID');return (await readJSON(join(this.stopDir,sessionKey+'.json'),null))?.stoppedAt??null;}
+  /** Antigravity hooks carry no turn id. A turn starts at a known boundary (SessionStart or the previous Stop) and ends
+   * at the next Stop; without a known boundary the turn is not reported, so earlier history is never added. */
+  async antigravityBoundary(sessionKey){if(!/^[a-f0-9]{64}$/.test(sessionKey))throw Error('AGENT_FACT_INVALID');return (await readJSON(join(this.stopDir,sessionKey+'.json'),null))?.at??null;}
+  async startAntigravityTurn(sessionKey, at){
+    if(!/^[a-f0-9]{64}$/.test(sessionKey))throw Error('AGENT_FACT_INVALID');
+    return this.mutate(async()=>{await mkdir(this.stopDir,{recursive:true,mode:0o700});await atomicJSON(join(this.stopDir,sessionKey+'.json'),{at});});
+  }
+  /** Closes only the calls opened after the current boundary; calls whose boundary was lost stay open and unreported. */
   async observeAntigravityStop(sessionKey, stoppedAt){
     if(!/^[a-f0-9]{64}$/.test(sessionKey))throw Error('AGENT_FACT_INVALID');
     return this.mutate(async()=>{
-      for(const row of await this.rows())if(row.channel==='antigravity'&&row.transcript?.sessionKey===sessionKey&&!row.transcript.stoppedAt&&row.occurredAt<=stoppedAt)
+      const boundary=(await readJSON(join(this.stopDir,sessionKey+'.json'),null))?.at??null;
+      if(boundary)for(const row of await this.rows())if(row.channel==='antigravity'&&row.transcript?.sessionKey===sessionKey&&row.transcript.startedAfter===boundary&&!row.transcript.stoppedAt&&row.occurredAt<=stoppedAt)
         await atomicJSON(join(this.dir,row.factId+'.json'),{...row,transcript:{...row.transcript,stoppedAt}});
       await mkdir(this.stopDir,{recursive:true,mode:0o700});
-      await atomicJSON(join(this.stopDir,sessionKey+'.json'),{stoppedAt});
+      await atomicJSON(join(this.stopDir,sessionKey+'.json'),{at:stoppedAt});
     });
   }
+  /** A Stop that could not be recorded makes the next turn's start unknown. */
+  async forgetAntigravityBoundary(sessionKey){if(/^[a-f0-9]{64}$/.test(sessionKey))await rm(join(this.stopDir,sessionKey+'.json'),{force:true});}
   async computeRows(){
     let names;
     try{names=await readdir(this.computeDir);}catch(error){if(error.code==='ENOENT')return [];throw error;}
@@ -121,7 +130,7 @@ export class AgentStore {
         }
       }
       let stops;try{stops=await readdir(this.stopDir);}catch(error){if(error.code!=='ENOENT')throw error;stops=[];}
-      for(const name of stops.filter(n=>/^[a-f0-9]{64}\.json$/.test(n))){const entry=await readJSON(join(this.stopDir,name),null);if(!(Date.parse(entry?.stoppedAt)>=now-settings.backfillWindowDays*86400000))await rm(join(this.stopDir,name),{force:true});}
+      for(const name of stops.filter(n=>/^[a-f0-9]{64}\.json$/.test(n))){const entry=await readJSON(join(this.stopDir,name),null);if(!(Date.parse(entry?.at)>=now-settings.backfillWindowDays*86400000))await rm(join(this.stopDir,name),{force:true});}
       let names;try{names=await readdir(this.installDir);}catch(error){if(error.code!=='ENOENT')throw error;names=[];}
       for(const name of names.filter(n=>/^[a-f0-9-]{36}\.json$/.test(n))){const path=join(this.installDir,name),entry=await readJSON(path,null);if(entry?.wire&&Date.parse(entry.wire.occurredAt)<now-settings.backfillWindowDays*86400000)await atomicJSON(path,{eventId:entry.eventId,delivery:{state:'expired',code:'INSTALL_WINDOW_EXPIRED'}});}
     });
