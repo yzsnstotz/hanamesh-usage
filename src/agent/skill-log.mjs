@@ -1,4 +1,4 @@
-import {readdir, realpath, rm, stat, mkdir} from 'node:fs/promises';
+import {mkdir, readdir, realpath, rm, stat} from 'node:fs/promises';
 import {isAbsolute, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {computeKey} from '../core/compute.js';
@@ -8,18 +8,23 @@ import {atomicJSON, readJSON} from './store.mjs';
 import {journalLines, sessionLocator, skillFactId, transcriptFile, unreadableJournal} from './transcript.mjs';
 
 const sessionDir = r => join(r.agentHome, 'skill-sessions');
+async function sessionFiles(r) {
+  try { return (await readdir(sessionDir(r))).filter(name => /^[a-f0-9]{64}\.json$/.test(name)).sort().map(name => join(sessionDir(r), name)); }
+  catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+}
 export async function rememberSession(r, payload, channel) {
   const locator = sessionLocator(payload, channel);
   if (!locator) return;
   await mkdir(sessionDir(r), {recursive:true, mode:0o700});
   const path = join(sessionDir(r), locator.sessionKey + '.json');
-  if (!await readJSON(path, null)) await atomicJSON(path, {channel, locator, at:new Date().toISOString(), seen:null, unreadable:false});
+  if (!await readJSON(path, null)) await atomicJSON(path, {channel, locator, at:new Date().toISOString(), seen:null, problem:null});
 }
 
 /** Maps a path in the journal to an installed plugin's SKILL.md. Links and copies elsewhere do not match. */
 async function skillPaths(installed) {
   const paths = new Map();
   for (const plugin of installed) {
+    if (!plugin.root) continue; // A remote app without local files.
     let root;
     try { root = await realpath(plugin.root); } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
     for (const skill of plugin.skills) {
@@ -42,6 +47,14 @@ function namedSkillPath(data) {
 
 // The user's own shell commands carry another source (Codex app-server protocol, CommandExecutionSource).
 const modelSources = new Set(['agent', 'unified_exec_startup']);
+/**
+ * `agreedAt`: only turns that began after the website consent count.
+ * `seenAt`: when this version's SessionStart hook ran. Codex opens the first turn just before that hook, so this is
+ * compared with the end of a turn; turns already in a resumed or forked journal ended earlier.
+ */
+const afterConsent = (entry, agreedAt) => Date.parse(entry.timestamp) >= Date.parse(agreedAt);
+const coveredBy = (endedAt, seenAt) => Date.parse(endedAt) >= Date.parse(seenAt);
+
 /** The file one successful, single read command opened. undefined: the record has a shape this version does not know. */
 function readSkillPath(item) {
   if (typeof item.status !== 'string' || typeof item.source !== 'string' || !Array.isArray(item.parsed_cmd) || typeof item.cwd !== 'string') return undefined;
@@ -52,10 +65,10 @@ function readSkillPath(item) {
   return isAbsolute(path) ? path : resolve(item.cwd.startsWith('file:') ? fileURLToPath(item.cwd) : item.cwd, path);
 }
 
-export async function codexSkills(lines, {sessionKey, since, paths}) {
+export async function codexSkills(lines, {sessionKey, agreedAt, seenAt, paths}) {
   const used = [];
   const calls = new Set();
-  let turn = null, commands = false, records = false, unreadable = false;
+  let turn = null, unreadable = false;
   const add = path => {
     const found = path && paths.get(resolve(path));
     if (found && !turn.skills.has(found)) turn.skills.set(found, false);
@@ -67,33 +80,35 @@ export async function codexSkills(lines, {sessionKey, since, paths}) {
       if (typeof data.id !== 'string' || computeKey('codex', data.id.toLowerCase()) !== sessionKey) return {used:[], unreadable:false};
     } else if (entry.type === 'turn_context' && typeof data.turn_id === 'string') {
       const key = computeKey('codex', sessionKey, data.turn_id);
-      if (turn?.key !== key) turn = {key, id:data.turn_id, current:Date.parse(entry.timestamp) >= Date.parse(since), failed:false, skills:new Map()};
+      if (turn?.key !== key) turn = {key, id:data.turn_id, current:afterConsent(entry, agreedAt), failed:false, unreadable:false, commands:false, records:false, skills:new Map()};
     } else if (!turn?.current) continue;
     else if (entry.type === 'response_item') {
       const call = ['function_call','custom_tool_call'].includes(data.type);
       if (data.type === 'function_call' && data.name === 'exec_command') calls.add(data.call_id);
       // A refused command never started; older Codex versions write no command record for it.
-      if (data.type === 'function_call_output' && calls.has(data.call_id) && !String(data.output).startsWith('exec_command failed')) commands = true;
+      if (data.type === 'function_call_output' && calls.has(data.call_id) && !String(data.output).startsWith('exec_command failed')) turn.commands = true;
       if (call || (data.type === 'message' && data.role === 'assistant' && data.content?.some(block => block?.type === 'output_text' && block.text)))
         for (const skill of turn.skills.keys()) turn.skills.set(skill, true);
       if (data.type === 'message' && data.role === 'user') add(namedSkillPath(data));
     } else if (entry.type === 'event_msg' && data.type === 'item_completed' && data.turn_id === turn.id && data.item?.type === 'CommandExecution') {
-      records = true;
+      turn.records = true;
       const path = readSkillPath(data.item);
-      if (path === undefined) unreadable = true; else add(path);
+      if (path === undefined) turn.unreadable = true; else add(path);
     } else if (entry.type === 'event_msg' && data.type === 'error') turn.failed = true;
     else if (entry.type === 'event_msg' && ['task_complete','turn_complete','turn_aborted'].includes(data.type) && data.turn_id === turn.id) {
-      if (data.type !== 'turn_aborted' && !turn.failed) for (const [{plugin, feature}, produced] of turn.skills)
+      const covered = coveredBy(entry.timestamp, seenAt);
+      if (covered && (turn.unreadable || (turn.commands && !turn.records))) unreadable = true;
+      if (covered && data.type !== 'turn_aborted' && !turn.failed) for (const [{plugin, feature}, produced] of turn.skills)
         if (produced) used.push({plugin, feature, turnKey:turn.key, occurredAt:new Date(entry.timestamp).toISOString()});
       turn = null;
     }
   }
-  return {used, unreadable:unreadable || (commands && !records)};
+  return {used, unreadable};
 }
 
 const commandName = /^<command-name>\/([^<\n]+)<\/command-name>$/m;
 /** Claude Code runs a typed /plugin:skill without a Skill call, and marks the replies it produced (attributionSkill). */
-export async function claudeSkills(lines, {sessionKey, since, installed}) {
+export async function claudeSkills(lines, {sessionKey, agreedAt, seenAt, installed}) {
   const used = [], owners = new Map();
   for (const plugin of installed) for (const skill of plugin.skills) {
     const name = `${plugin.pluginName}:${skill}`;
@@ -101,8 +116,9 @@ export async function claudeSkills(lines, {sessionKey, since, installed}) {
   }
   let unreadable = false, turn = null;
   const close = () => {
-    if (turn?.doneAt && turn.marked) used.push({...turn.owner, name:turn.name, turnKey:turn.key, occurredAt:turn.doneAt});
-    else if (turn?.doneAt && turn.expanded) unreadable = true; // The skill text went in but the reply carries no mark.
+    if (!turn?.doneAt || !coveredBy(turn.doneAt, seenAt)) { turn = null; return; }
+    if (turn.marked) used.push({...turn.owner, name:turn.name, turnKey:turn.key, occurredAt:turn.doneAt});
+    else if (turn.expanded) unreadable = true; // The skill text went in but the reply carries no mark.
     turn = null;
   };
   for await (const entry of lines) {
@@ -111,7 +127,7 @@ export async function claudeSkills(lines, {sessionKey, since, installed}) {
     if (type === 'user' && entry.isMeta !== true && !Object.hasOwn(entry, 'toolUseResult') && !blocks.some(block => block?.type === 'tool_result')) {
       close();
       const name = typeof message?.content === 'string' ? commandName.exec(message.content)?.[1] : null, owner = name && owners.get(name);
-      if (owner && typeof entry.uuid === 'string' && Date.parse(entry.timestamp) >= Date.parse(since))
+      if (owner && typeof entry.uuid === 'string' && afterConsent(entry, agreedAt))
         turn = {owner, name, key:computeKey('claude', sessionKey, entry.uuid), expanded:false, marked:false, doneAt:null};
     } else if (turn && type === 'user' && entry.isMeta === true) turn.expanded = true;
     if (!turn || type !== 'assistant' || !message) continue;
@@ -125,55 +141,67 @@ export async function claudeSkills(lines, {sessionKey, since, installed}) {
   return {used, unreadable};
 }
 
-/** Runs only after the website consent, before the pending uploads are chosen. Keeps plugin, feature, time and turn keys; no journal text. */
+/**
+ * Runs only after the website consent, before the pending uploads are chosen. Keeps plugin, feature, time and turn keys;
+ * no journal text. A problem here is kept for the local status and tried again; it never stops the other uploads.
+ */
 export async function collectSkillUse(r, agreedAt) {
-  let names;
-  try { names = await readdir(sessionDir(r)); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
   const inventories = new Map();
-  for (const name of names.filter(name => /^[a-f0-9]{64}\.json$/.test(name)).sort()) {
-    const file = join(sessionDir(r), name), session = await readJSON(file, null);
+  for (const file of await sessionFiles(r)) {
+    let session;
+    try { session = await readJSON(file, null); } catch { await rm(file, {force:true}); continue; }
     if (!session) continue;
-    // Turns before the consent, or before this version first saw the session, are never counted.
-    const {channel, locator} = session, since = session.at > agreedAt ? session.at : agreedAt, home = channel === r.host.channel ? r.host.home : hostContext({...r.env, HANAMESH_AGENT_CHANNEL:channel}).home;
-    let found, seen;
-    try {
-      const path = await transcriptFile(home, channel, locator);
-      if (!path) continue;
-      const {size, mtimeMs} = await stat(path);
-      seen = `${size}:${mtimeMs}`;
-      if (seen === session.seen) continue;
-      if (!inventories.has(channel)) {
-        const installed = await installedPlugins(channel, home, {remote:{env:r.env, timeoutMs:r.config.requestTimeoutMs}});
-        inventories.set(channel, {installed, paths:await skillPaths(installed)});
-      }
-      const input = {sessionKey:locator.sessionKey, since, ...inventories.get(channel)};
-      found = await (channel === 'claude' ? claudeSkills : codexSkills)(journalLines(path), input);
-    } catch (error) {
-      if (!unreadableJournal(error)) throw error;
-      found = {used:[], unreadable:!['ENOENT','ENOTDIR'].includes(error?.code)};
-    }
-    for (const {plugin, feature, name:owner, turnKey, occurredAt} of found.used) {
-      const same = (await r.store.rows()).some(row => row.channel === channel && row.transcript?.turnKey === turnKey && row.success === true
-        && row.feature === feature && (plugin.remote ? row.remote?.remotePluginId === plugin.remote.remotePluginId : row.pluginId === plugin.pluginId));
-      if (same) continue; // The tool hook already confirmed this turn's use.
-      const factId = skillFactId(channel, turnKey, owner ?? plugin.remote?.remotePluginId ?? plugin.pluginId, feature);
-      const row = {factId, channel, occurredAt, disposition:'attributed', pluginId:plugin.pluginId, feature, success:true, ...(plugin.remote ? {remote:plugin.remote} : {})};
-      await r.store.observe({factId, channel, occurredAt}, row, true, {transcript:{...locator, turnKey, ...(channel === 'claude' ? {stoppedAt:occurredAt} : {})}});
-    }
-    await atomicJSON(file, {...session, seen:seen ?? null, unreadable:found.unreadable});
+    const next = {...session, problem:null};
+    try { await collectSession(r, session, next, agreedAt, inventories); }
+    catch { next.seen = null; next.problem = 'failed'; }
+    if (next.seen !== session.seen || next.problem !== session.problem) await atomicJSON(file, next);
+  }
+}
+
+async function collectSession(r, session, next, agreedAt, inventories) {
+  const {channel, locator, at:seenAt} = session, home = channel === r.host.channel ? r.host.home : hostContext({...r.env, HANAMESH_AGENT_CHANNEL:channel}).home;
+  if (!inventories.has(channel)) {
+    const installed = await installedPlugins(channel, home, {remote:{env:r.env, timeoutMs:r.config.requestTimeoutMs}});
+    inventories.set(channel, {installed, paths:await skillPaths(installed)});
+  }
+  let found;
+  try {
+    const path = await transcriptFile(home, channel, locator);
+    if (!path) return;
+    const {size, mtimeMs} = await stat(path);
+    next.seen = `${size}:${mtimeMs}`;
+    if (next.seen === session.seen) { next.problem = session.problem; return; }
+    found = await (channel === 'claude' ? claudeSkills : codexSkills)(journalLines(path), {sessionKey:locator.sessionKey, agreedAt, seenAt, ...inventories.get(channel)});
+  } catch (error) {
+    if (['ENOENT','ENOTDIR'].includes(error.code)) return;
+    if (error.code || !unreadableJournal(error)) throw error; // Access problems are tried again; unreadable text is not read twice.
+    next.problem = 'unreadable';
+    return;
+  }
+  if (found.unreadable) next.problem = 'unreadable';
+  for (const {plugin, feature, name:owner, turnKey, occurredAt} of found.used) {
+    const same = (await r.store.rows()).some(row => row.channel === channel && row.transcript?.turnKey === turnKey && row.success === true
+      && row.feature === feature && (plugin.remote ? row.remote?.remotePluginId === plugin.remote.remotePluginId : row.pluginId === plugin.pluginId));
+    if (same) continue; // The tool hook already confirmed this turn's use.
+    const factId = skillFactId(channel, turnKey, owner ?? plugin.remote?.remotePluginId ?? plugin.pluginId, feature);
+    const row = {factId, channel, occurredAt, disposition:'attributed', pluginId:plugin.pluginId, feature, success:true, ...(plugin.remote ? {remote:plugin.remote} : {})};
+    await r.store.observe({factId, channel, occurredAt}, row, true, {transcript:{...locator, turnKey, ...(channel === 'claude' ? {stoppedAt:occurredAt} : {})}});
   }
 }
 
 export async function skillLogStatus(r) {
-  let names;
-  try { names = await readdir(sessionDir(r)); } catch (error) { if (error.code !== 'ENOENT') throw error; names = []; }
-  const rows = await Promise.all(names.filter(name => /^[a-f0-9]{64}\.json$/.test(name)).map(name => readJSON(join(sessionDir(r), name), null)));
-  const unreadableSessions = rows.filter(row => row?.unreadable).length;
-  return {unreadableSessions, message:unreadableSessions ? `有 ${unreadableSessions} 个会话的日志格式认不出，其中的技能使用没有计入。` : null};
+  const rows = await Promise.all((await sessionFiles(r)).map(file => readJSON(file, null).catch(() => null)));
+  const count = problem => rows.filter(row => row?.problem === problem).length;
+  const unreadableSessions = count('unreadable'), failedSessions = count('failed');
+  return {unreadableSessions, failedSessions, message:[
+    unreadableSessions ? `有 ${unreadableSessions} 个会话的日志读不出来（格式认不出或文件太大），其中的技能使用没有计入。` : '',
+    failedSessions ? `有 ${failedSessions} 个会话的技能使用这次没能检查，会自动再试；其他记录不受影响。` : '',
+  ].join('') || null};
 }
 
 export async function pruneSessions(r, cutoff) {
-  let names;
-  try { names = await readdir(sessionDir(r)); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
-  for (const name of names) if (!(Date.parse((await readJSON(join(sessionDir(r), name), null))?.at) >= cutoff)) await rm(join(sessionDir(r), name), {force:true});
+  for (const file of await sessionFiles(r)) {
+    const session = await readJSON(file, null).catch(() => null);
+    if (!(Date.parse(session?.at) >= cutoff)) await rm(file, {force:true});
+  }
 }

@@ -9,6 +9,7 @@ import {uploadOnce} from '../lib/agent/upload.mjs';
 import {rememberSession,skillLogStatus} from '../lib/agent/skill-log.mjs';
 import {projectHook,hookCallIdentity,hookOutcome} from '../lib/agent/project.mjs';
 import {transcriptLocator} from '../lib/agent/transcript.mjs';
+import {computeKey} from '../lib/core/compute.js';
 
 // Record shapes come from real sessions: Codex 0.167.0 and 0.177.4, Claude Code 2.1.325 and 2.1.348.
 const sid='10000000-0000-4000-8000-000000000001',consentId='11111111-1111-4111-8111-111111111111';
@@ -89,6 +90,7 @@ test('a journal still being written counts only after the turn finishes',async t
 test('Codex does not count failed, refused, user-typed, combined, interrupted, failed-turn or answerless reads',async t=>{
   const cases={
     missing:a=>read(1,1,a,{status:'failed',exit_code:1}),declined:a=>read(1,1,a,{status:'declined',source:'agent',exit_code:undefined}),
+    twoCommands:a=>read(1,1,a,{parsed_cmd:[{type:'read',path:a},{type:'read',path:'/x'}]}),
     typed:a=>read(1,1,a,{source:'user_shell'}),combined:a=>read(1,1,a,{parsed_cmd:[{type:'unknown',cmd:'pwd && cat'}]}),
     interrupted:a=>[...read(1,1,a).slice(0,-1),end(1,6,'turn_aborted')],
     failedTurn:a=>[...read(1,1,a).slice(0,-1),{timestamp:clock(6),type:'event_msg',payload:{type:'error',message:'x'}},end(1,7)],
@@ -108,6 +110,32 @@ test('only an installed, enabled plugin file counts: not a source copy, link, or
   const off=await fixture(t);await off.start();await writeFile(join(off.host,'config.toml'),'[plugins."alpha@m"]\nenabled = false\n');await off.write([meta,...read(1,1,off.alpha)]);await off.upload();assert.deepEqual(off.uses(),[]);
   const unlisted=await fixture(t);unlisted.catalog.plugins=[];await unlisted.start();await unlisted.write([meta,...read(1,1,unlisted.alpha)]);await unlisted.upload();assert.deepEqual(unlisted.posted,[]);
 });
+test('Codex opens the first turn just before the SessionStart hook; that turn counts, finished earlier turns do not',async t=>{
+  const first=await fixture(t);await first.start(clock(1.2));await first.write([meta,...read(1,1,first.alpha)]);await first.upload();assert.equal(first.uses().length,1);
+  const resumed=await fixture(t);await resumed.start(clock(20.2));await resumed.write([meta,...read(1,1,resumed.alpha),...read(2,20,resumed.alpha)]);await resumed.upload();assert.equal(resumed.uses().length,1);
+});
+test('a Codex hook that already confirmed the read stays one use; an unconfirmed old Codex skill record is never sent',async t=>{
+  for(const success of [true,null]){
+    const f=await fixture(t);f.catalog.settings.countUnconfirmedCalls=true;await f.start();await f.write([meta,...read(1,1,f.alpha)]);
+    const factId='b'.repeat(64),occurredAt=clock(2),turnKey=computeKey('codex',computeKey('codex',sid),turnId(1));
+    await f.r.store.observe({factId,channel:'codex',occurredAt},{factId,channel:'codex',occurredAt,disposition:success?'attributed':'unverified',pluginId:'alpha@m',feature:'skill:fruit',success},true,{transcript:{sessionKey:computeKey('codex',sid),turnKey,path:f.journal}});
+    await f.upload();assert.deepEqual(f.uses(),['h-alpha skill:fruit']);
+  }
+});
+test('a problem in the skill check never stops other uploads, and is shown locally',async t=>{
+  const broken={
+    'plugin files are missing':async f=>{await writeFile(join(f.host,'config.toml'),'[plugins."alpha@m"]\nenabled = true\n[plugins."gone@m"]\nenabled = true\n');},
+    'remembered session is damaged':async f=>{const dir=join(f.root,'skill-sessions');for(const name of await readdir(dir))await writeFile(join(dir,name),'');},
+  };
+  for(const [name,damage] of Object.entries(broken)){
+    const f=await fixture(t);f.catalog.plugins[0].mcpServers=['tools'];await f.start();await f.write([meta,...read(1,1,f.alpha)]);
+    const at=clock(30);await f.r.store.observe({factId:'a'.repeat(64),channel:'codex',occurredAt:at},{factId:'a'.repeat(64),channel:'codex',occurredAt:at,disposition:'attributed',pluginId:'alpha@m',feature:'mcp:tools.run',success:true},true);
+    await damage(f);await f.upload();assert.deepEqual(f.uses(),['h-alpha mcp:tools.run'],name);
+    const status=await skillLogStatus(f.r);assert.equal(status.failedSessions,name.startsWith('plugin')?1:0,name);
+  }
+  const f=await fixture(t);await f.start();await writeFile(join(f.host,'config.toml'),'[plugins."alpha@m"]\nenabled = true\n[plugins."gone@m"]\nenabled = true\n');await f.write([meta,...read(1,1,f.alpha)]);await f.upload();
+  await writeFile(join(f.host,'config.toml'),'[plugins."alpha@m"]\nenabled = true\n');await f.upload();assert.deepEqual(f.uses(),['h-alpha skill:fruit'],'retried once the list is readable');assert.equal((await skillLogStatus(f.r)).message,null);
+});
 test('turns before the consent or before this version saw the session are never counted',async t=>{
   const late=await fixture(t);late.state.changedAt=clock(15);await late.start();await late.write([meta,...read(1,1,late.alpha),...read(2,20,late.alpha)]);await late.upload();assert.equal(late.uses().length,1);
   const seen=await fixture(t);await seen.start(clock(15));await seen.write([meta,...read(1,1,seen.alpha),...read(2,20,seen.alpha)]);await seen.upload();assert.equal(seen.uses().length,1);
@@ -117,7 +145,7 @@ test('turns before the consent or before this version saw the session are never 
 test('a journal shape this version does not know counts nothing and is reported locally',async t=>{
   for(const patch of [{parsed_cmd:undefined},{source:undefined},{status:3}]){
     const f=await fixture(t);await f.start();await f.write([meta,...read(1,1,f.alpha,patch)]);await f.upload();
-    assert.deepEqual(f.uses(),[]);const status=await skillLogStatus(f.r);assert.equal(status.unreadableSessions,1);assert.match(status.message,/认不出/);
+    assert.deepEqual(f.uses(),[]);const status=await skillLogStatus(f.r);assert.equal(status.unreadableSessions,1);assert.match(status.message,/读不出来/);
   }
   const gone=await fixture(t);await gone.start();await gone.write([meta,...read(1,1,gone.alpha).filter(row=>row.payload.type!=='item_completed')]);await gone.upload();
   assert.deepEqual(gone.uses(),[]);assert.equal((await skillLogStatus(gone.r)).unreadableSessions,1);
@@ -144,6 +172,10 @@ test('Claude Code counts a typed /plugin:skill once per finished turn and attrib
   await f.upload();assert.deepEqual(f.uses(),['h-alpha skill:fruit','h-alpha skill:fruit']);assert.equal(f.posted.filter(row=>row.action==='compute').length,2);
   await f.upload();assert.equal(f.uses().length,2);
 });
+test('Claude Code does not count typed skills from before the consent or before this version saw the session',async t=>{
+  const resumed=await fixture(t,'claude');await resumed.start(clock(15));await resumed.write([...slash(1,1),...slash(2,20)]);await resumed.upload();assert.equal(resumed.uses().length,1);
+  const late=await fixture(t,'claude');late.state.changedAt=clock(15);await late.start();await late.write([...slash(1,1),...slash(2,20)]);await late.upload();assert.equal(late.uses().length,1);
+});
 test('Claude Code: a typed skill that also makes the Skill call stays one use, confirmed by the hook',async t=>{
   const f=await fixture(t,'claude');await f.start();
   const hook={hook_event_name:'PostToolUse',session_id:sid,transcript_path:f.journal,tool_use_id:'toolu_1',tool_name:'Skill',tool_input:{skill:'alpha:fruit'},tool_response:{success:true}};
@@ -156,7 +188,8 @@ test('Claude Code: a typed skill that also makes the Skill call stays one use, c
 test('Claude Code does not count unfinished, failed, unmarked or unknown typed skills',async t=>{
   for(const [name,rows,unreadable] of [
     ['interrupted',[typed(1,commandText('alpha:fruit')),reply(2,{stop_reason:null})],0],['api error',[typed(1,commandText('alpha:fruit')),reply(2,{model:'<synthetic>'},{isApiErrorMessage:true})],0],
-    ['pasted text',[typed(1,commandText('alpha:fruit')),reply(2,{},{})],0],['unknown format',[...slash(1,1).slice(0,2),reply(3,{},{})],1],['unknown skill',[typed(1,commandText('alpha:nope')),reply(2,{},{attributionSkill:'alpha:nope',attributionPlugin:'alpha'})],0],
+    ['pasted text',[typed(1,commandText('alpha:fruit')),reply(2,{},{})],0],['API error after a partial answer',[...slash(1,1),reply(5,{model:'<synthetic>'},{isApiErrorMessage:true})],0],['subagent reply',[typed(1,commandText('alpha:fruit')),reply(2,{},{attributionSkill:'alpha:fruit',attributionPlugin:'alpha',isSidechain:true})],0],
+    ['unknown format',[...slash(1,1).slice(0,2),reply(3,{},{})],1],['unknown skill',[typed(1,commandText('alpha:nope')),reply(2,{},{attributionSkill:'alpha:nope',attributionPlugin:'alpha'})],0],
   ]){
     const f=await fixture(t,'claude');await f.start();await f.write(rows);await f.upload();assert.deepEqual(f.uses(),[],name);assert.equal((await skillLogStatus(f.r)).unreadableSessions,unreadable,name);
   }

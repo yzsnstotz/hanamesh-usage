@@ -77,7 +77,8 @@ export async function* journalLines(file) {
   const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const entry = await handle.stat();
-    if (!entry.isFile() || !entry.size || entry.size > maxFileBytes) return;
+    if (!entry.isFile() || !entry.size) return;
+    if (entry.size > maxFileBytes) throw Error('AGENT_TRANSCRIPT_TOO_LARGE');
     let pending = Buffer.alloc(0);
     for await (const chunk of handle.createReadStream({end:entry.size - 1, autoClose:false})) {
       const bytes = pending.length ? Buffer.concat([pending, chunk]) : chunk;
@@ -227,7 +228,7 @@ async function readCodex(lines, sessionKey, wanted) {
 }
 
 export const unreadableJournal = error => error instanceof SyntaxError
-  || ['ENOENT','ENOTDIR','EACCES','EPERM','ELOOP','AGENT_TRANSCRIPT_LINE_TOO_LONG'].includes(error?.code ?? error?.message);
+  || ['ENOENT','ENOTDIR','EACCES','EPERM','ELOOP','AGENT_TRANSCRIPT_LINE_TOO_LONG','AGENT_TRANSCRIPT_TOO_LARGE'].includes(error?.code ?? error?.message);
 
 /** Reads the native journal only inside its channel's home, and returns an allowlisted projection. */
 export async function readComputeTurns(home, channel, locator, wanted, stoppedAt) {
