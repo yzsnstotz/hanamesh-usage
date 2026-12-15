@@ -128,9 +128,9 @@ test('notice uses a wider server window and keeps facts when policy is unknown',
 });
 /** Core as the plugin sees it: the local pair survives a failed registration, the server only knows what reached it. */
 function serverSide(f){
- const server={device:false,consent:false,down:true,writes:0},base=f.r.call,fail=code=>{throw Error(code);};
+ const server={device:false,consent:false,down:true,writes:0,attempts:0},base=f.r.call,fail=code=>{throw Error(code);};
  f.r.call=async input=>{
-  if(input.operation==='prepareOnboarding'){f.state().consent.consentId=cid;if(server.down)fail('CORE_UPSTREAM_UNAVAILABLE');if(!server.consent)server.writes++;server.device=server.consent=true;return base(input);}
+  if(input.operation==='prepareOnboarding'){server.attempts++;f.state().consent.consentId=cid;if(server.down)fail('CORE_UPSTREAM_UNAVAILABLE');if(!server.consent)server.writes++;server.device=server.consent=true;return base(input);}
   if(input.operation==='syncOnboarding'&&server.down)fail('CORE_UPSTREAM_UNAVAILABLE');
   if(input.operation==='syncOnboarding'&&!server.device)fail('USAGE_AUTH_REQUIRED');
   if(input.operation==='syncOnboarding'&&!server.consent)fail('CORE_AGENT_ONBOARDING_UNCONFIRMED');
@@ -142,7 +142,7 @@ test('an interrupted first registration registers again on the next start and yi
  for(const device of [false,true]){
   const f=await fixture(t),server=serverSide(f);const {refreshOnboarding}=await load('agent/onboarding.mjs');
   await assert.rejects(refreshOnboarding(f.r),/CORE_UPSTREAM_UNAVAILABLE/);assert.equal(f.state().consent.consentId,cid);
-  await assert.rejects(refreshOnboarding(f.r),/CORE_UPSTREAM_UNAVAILABLE/,'an outage is reported, not treated as a missing registration');assert.equal(server.writes,0);
+  await assert.rejects(refreshOnboarding(f.r),/CORE_UPSTREAM_UNAVAILABLE/,'an outage is reported, not treated as a missing registration');assert.equal(server.writes,0);assert.equal(server.attempts,1,'an outage never registers again');
   server.down=false;server.device=device;const next=await refreshOnboarding(f.r);
   assert.equal(next.state,'pending');assert.match(next.url,/\/me\/bind\?flow=agent/);assert.equal(server.writes,1);
  }
@@ -151,4 +151,12 @@ test('an existing registration is never registered again, and a lost one replace
  const f=await fixture(t),server=serverSide(f);server.down=false;const {refreshOnboarding}=await load('agent/onboarding.mjs');const prepared=()=>f.calls.filter(x=>x.operation==='prepareOnboarding').length;
  const first=await refreshOnboarding(f.r);assert.deepEqual(await refreshOnboarding(f.r),first);assert.deepEqual(await refreshOnboarding(f.r),first);assert.equal(prepared(),1);assert.equal(server.writes,1);
  server.consent=false;await refreshOnboarding(f.r);assert.equal(prepared(),2);assert.equal(server.writes,2);
+});
+test('a lost device file or an already granted account is reported, never registered as a new device',async t=>{
+ const {refreshOnboarding}=await load('agent/onboarding.mjs');
+ for(const granted of [false,true]){
+  const f=await fixture(t),server=serverSide(f);server.down=false;f.state().consent.consentId=cid;
+  if(granted)Object.assign(f.state().consent,{state:'granted',authorization:'website',changedAt:new Date(now).toISOString()});else f.state().deviceId=null;
+  await assert.rejects(refreshOnboarding(f.r),/USAGE_AUTH_REQUIRED/);assert.equal(server.attempts,0);
+ }
 });

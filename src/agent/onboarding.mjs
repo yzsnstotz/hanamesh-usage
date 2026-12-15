@@ -24,7 +24,7 @@ export async function refreshOnboarding(r,{link=false}={}){
  if(core.consent.consentId){
   let synced=null;
   // The local pair is written before the server confirms it, so an interrupted first attempt must register again.
-  try{synced=await r.call({operation:'syncOnboarding'});}catch(error){if(!notRegistered.has(error.message))throw error;registered=false;}
+  try{synced=await r.call({operation:'syncOnboarding'});}catch(error){if(!core.deviceId||!notRegistered.has(error.message))throw error;registered=false;}
   if(synced?.consent.state==='granted'&&synced.consent.authorization==='website'){await mkdir(r.agentHome,{recursive:true,mode:0o700});await atomicJSON(join(r.agentHome,'onboarding.json'),{state:'active'});return {state:'active'};}
   // A committed device binding stops reminders even if the later usage audit is still pending.
   if(synced?.onboarding?.binding){await mkdir(r.agentHome,{recursive:true,mode:0o700});await atomicJSON(join(r.agentHome,'onboarding.json'),{state:'bound-pending-audit'});return {state:'bound-pending-audit'};}
