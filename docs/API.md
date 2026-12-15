@@ -100,30 +100,3 @@ Health failures contain bounded INVENTORY_PACKAGE_*/INVENTORY_FAILED/COMMAND_SOU
 No raw Error, prompt, path or credential is returned. Internal inventory status is projected to the original public fields.
 Deterministic default example: `{eventRetentionDays:90,queryLimit:100,maxQueryLimit:1000}`.
 SOURCE/FIXTURE coverage: tests/q61-policy-diagnostics.test.mjs, tests/command-facts.test.mjs and tests/page-facts.test.mjs.
-
-## Event delivery and development checks
-
-The client observes feature registration as it happens. Load it before the
-contributors under test. Inspect the authenticated `/api/hanamesh/usage/panel`
-projection and its `/remote` and `/contributions` views separately. A failed
-remote read leaves the count unknown. Local signature verification alone
-cannot establish server acceptance. A skipped inventory entry retains its
-previous observation so a read error cannot manufacture an uninstall.
-
-The local event retention window defaults to 90 days. Age pruning applies to
-terminal events with an old `sentAt`, leaving pending events alone. The server
-upload window is separate. Queries default to 100 rows and accept up to 1,000
-per request. Check the effective policy in `panel().policy`.
-
-Use Node.js 24.13.1 and pnpm 10.33.0 with isolated HOME, DSH_HOME and identity
-storage. Run `pnpm install --frozen-lockfile`, `pnpm run build`, `pnpm test`,
-`pnpm run test:contract`, `pnpm run test:mutations` and `pnpm run check`.
-Run `pnpm run test:detached` separately for offline checks. Use the packed
-Core fixtures pinned in package.json. The runtime obtains the Core service
-from Cordis. Verify a normal npm archive in a fresh consumer separately
-from host integration tests.
-
-For agent packaging, run `node tools/package-agent.mjs <core.tgz> <new-output-directory>`
-after the target build. Integration tools require explicit isolated run paths
-and test inputs. Keep browser data, observer ports and database fixtures
-separate from personal profiles and production services.

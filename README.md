@@ -6,20 +6,20 @@ HanaMesh Usage shows which plugins you installed, opened, used or removed in Dee
 
 The HanaMesh desktop client comes with the suite. If you already added the suite to DSH, it includes Usage and Core alongside Market and Theme. Skip installation and open the Usage tab.
 
-**Before first launch** — Core 0.6.1 turns recording on by default in a new configuration. Once Core registers the device, Usage can report activity before you link an account. This can include plugins already installed in the profile. See [What gets sent](#what-gets-sent).
+**Before first launch** — Core turns recording on by default in a new configuration. After device registration, Usage can send activity to HanaMesh, including installation events for plugins already in this DSH profile. See [What gets sent](#what-gets-sent).
 
 Choose one npm command. Replace `web` with your DSH profile name in all commands.
 
 **For a new setup**, install the suite.
 
 ```sh
-dsh plugin --profile web add --save-exact @hanamesh/hanamesh@0.2.3
+dsh plugin --profile web add @hanamesh/hanamesh
 ```
 
 **If you installed Core separately** and need only the missing Usage component, run this instead.
 
 ```sh
-dsh plugin --profile web add --save-exact @hanamesh/usage@0.5.2
+dsh plugin --profile web add @hanamesh/usage
 ```
 
 ## Review activity or stop recording
@@ -46,7 +46,7 @@ Removing a package does not request deletion of server records.
 
 ## Compatibility and limits
 
-Usage 0.5.2 declares DSH peers from 0.2.0-rc.2 through 0.3.x, excluding 0.4 prereleases. The suite above starts at DSH 0.2.2-rc.1. Use Node.js 24.13.1 or later in the 24.x line.
+Usage declares DSH peers from 0.2.0-rc.2 through 0.3.x, excluding 0.4 prereleases. The suite above starts at DSH 0.2.2-rc.1. Use Node.js 24.13.1 or later in the 24.x line.
 
 The standalone package does not install Core. Core supplies the HanaMesh tab area, device identity, recording preference and signatures. If installation reports missing peers and the tab is absent, check your DSH version and make sure Core and Usage are enabled in the same profile. Some events stay local, for example when the upload window has expired.
 
@@ -59,6 +59,61 @@ Usage reads the reporting address from Core. The suite defaults to `api.hanamesh
 - These event fields exclude prompts, replies, file contents and credentials. Local session summaries stay on this device.
 - Reading server records and contributions uses signed requests that can include a device ID, time window or page cursor. Withdrawal sends a signed deletion request for this device.
 
+<details>
+<summary>Development and testing</summary>
+
+### Build and verify
+
+Use the Node.js, pnpm and TypeScript versions declared by this repository.
+Start with a fresh HOME, DSH_HOME, shared identity directory and package cache.
+Run these checks from the repository root.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm test
+pnpm run test:contract
+pnpm run test:mutations
+pnpm run check
+pnpm run test:detached
+```
+
+The contract tests build the target and use the packed Core fixtures pinned
+in `package.json`. The runtime gets its Core service through Cordis.
+The detached check uses an offline cache. Verify a normal archive separately
+with `npm pack` and a clean consumer. To package the agent after building,
+run `node tools/package-agent.mjs <core.tgz> <new-output-directory>`.
+
+### Test in isolation
+
+Use a clean environment, separate browser data and random free ports.
+For a local loading check, set Core's `serverOrigin` and `websiteOrigin` to
+`null`, set `allowSystemBrowser` to `false` and keep recording off.
+Use an isolated local backend for delivery tests. Keep skipped backend
+checks separate from fixture results.
+
+Pass `--card` and `--run` to the integration scripts in `tools/int/` and
+`tools/run-command-runtime.py`. Set `HANAMESH_RUNS_ROOT` to the isolated
+runs directory when overriding HOME. Use a directory owned by the test
+user outside DSH_HOME, with no symlinks escaping it. Supply the device ID,
+observer ports and database container in `state/OBSERVER_INPUTS.json`
+for `tools/int/live-check.py`.
+
+### Interpret results
+
+Load the client before the features under test so it can observe their
+registration. Compare the authenticated `/api/hanamesh/usage/panel` response
+with `/panel/remote` and `/panel/contributions` under the same API prefix.
+A failed read leaves the remote count unknown. A valid local signature
+alone cannot establish server acceptance. An unreadable inventory entry
+keeps its previous state to avoid reporting a false uninstall.
+
+Inspect `panel().policy` for query limits and local retention. Age-based
+cleanup uses `sentAt` for terminal events and leaves pending events alone.
+The server controls the upload window separately.
+
+</details>
+
 ## Links and license
 
-[HanaMesh setup guide](https://market.hanamesh.com/en/connect) · [Usage 0.5.2 npm manifest](https://registry.npmjs.org/@hanamesh%2Fusage/0.5.2) · [MIT license](LICENSE)
+[HanaMesh setup guide](https://market.hanamesh.com/en/connect) · [Usage npm manifest](https://registry.npmjs.org/@hanamesh%2Fusage/latest) · [MIT license](LICENSE)
