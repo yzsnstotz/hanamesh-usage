@@ -1,7 +1,7 @@
 import {agentHome} from './fixtures/agent.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {rm,readFile,readdir,writeFile} from 'node:fs/promises';
+import {mkdir,rm,readFile,readdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {existsSync} from 'node:fs';
 import {spawn} from 'node:child_process';
@@ -27,6 +27,14 @@ test('both hosts attribute tools and skills; code mode; ambiguous servers stop a
  assert.equal(projectHook({...input,tool_name:'Bash',tool_input:{command:'cat /isolated/plugins/target/skills/hello/SKILL.md'}},'codex',installed).feature,'skill:hello');
  assert.equal(projectHook({...input,hook_event_name:'PostToolUseFailure'},'claude',installed).success,false);
  assert.equal(projectHook({...input,tool_name:'Read',tool_input:{file_path:'/private/transcript'}},'codex',installed),null);
+});
+test('CODEX_HOME written in another letter case still names the folder Codex loads from',async t=>{
+ const {hostContext}=await import('../src/agent/runtime.mjs');
+ const base=await agentHome(t,'hm-agent-case-'),plugin=join(base,'CodexData/plugins/cache/m/hanamesh/1'),other=join(base,'CodexData2/plugins/cache/m/hanamesh/1');
+ await mkdir(plugin,{recursive:true});await mkdir(other,{recursive:true});
+ const env={CODEX_HOME:join(base,'codexdata')};if(!existsSync(env.CODEX_HOME))return t.skip('the disk tells letter case apart');
+ assert.equal(hostContext(env,plugin).channel,'codex');
+ assert.equal(hostContext(env,other).channel,'claude');
 });
 test('parallel host environments choose the installed host, and sender ownership excludes a live process',async t=>{
  const {hostContext}=await import('../src/agent/runtime.mjs');

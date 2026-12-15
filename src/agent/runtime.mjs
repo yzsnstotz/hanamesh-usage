@@ -8,7 +8,7 @@ import {mkdir} from 'node:fs/promises';
 import {readJSON,atomicJSON,AgentStore} from './store.mjs';
 
 export function hostContext(env=process.env,pluginRoot=fileURLToPath(new URL('../../',import.meta.url))) {
-  const canonical=path=>{try{return realpathSync(path);}catch{return resolve(path);}};
+  const canonical=path=>{try{return realpathSync.native(path);}catch{return resolve(path);}};
   const root=canonical(pluginRoot);
   const inside=home=>home&&root.startsWith(canonical(home)+sep);
   const posix=root.split(sep).join('/'),antigravity=posix.lastIndexOf('/.gemini/config/plugins/');
