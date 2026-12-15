@@ -10,6 +10,7 @@ import {localRecordingEnabled} from './onboarding.mjs';
 import {join} from 'node:path';
 import {atomicJSON,AgentStore} from './store.mjs';
 import {transcriptLocator} from './transcript.mjs';
+import {rememberSession} from './skill-log.mjs';
 import {antigravityHookPayload,antigravityHookReply} from './antigravity.mjs';
 const event=process.argv[process.argv.indexOf('--event')+1];
 let r=null,boundary=null;
@@ -34,7 +35,7 @@ try{
  if(!await localRecordingEnabled(r,state))process.exitCode=0;
  else{
   // Antigravity: owner decided no first-binding notice; SessionStart only marks where the first turn starts.
-  if(event==='SessionStart'&&!antigravity)await firstConsentNotice(r,undefined,{payload});
+  if(event==='SessionStart'&&!antigravity){await rememberSession(r,payload,r.host.channel);await firstConsentNotice(r,undefined,{payload});}
   else if(event==='SessionStart'||stop){
    const locator=transcriptLocator(payload,r.host.channel);
    if(locator){

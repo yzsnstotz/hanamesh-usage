@@ -1,4 +1,4 @@
-# Agent 0.4.1 compatibility
+# Agent 0.4.2 compatibility
 
 基线：现行 Agent028 + Usage rc.18；保留自动后台准备、本机最小记录、网站同意并绑定后才上传。Claude Code ≥2.1.301、Codex ≥0.162.1，与 AH1 一致；Antigravity CLI（agy）≥1.5.30（AGT1 12-13 实测）。无新版本上限。这是 HanaMesh 支持下限，不是假称上游首次支持版本。
 
@@ -13,7 +13,7 @@
 | MCP | Claude 使用 CLAUDE_PLUGIN_ROOT；Codex 使用显式插件 cwd 与 ./bin/hm-agent，避免最低版实际 CLI 保留未展开 placeholder。Windows MCP 使用 Git for Windows Bash，准备与运行时进程使用系统 Windows PowerShell5.1/Node。 | [plugin paths](https://developers.openai.com/plugins/build/plugins) |
 | 审核 | 安装不授予 hook trust；Codex 非 managed hooks 必须本人审核信任。网站 usage consent、绑定、上传与计分仍是独立事实，未同意不上传；禁用/撤回关闭本机记录。 | [bundled hooks](https://developers.openai.com/plugins/build/plugins#bundle-lifecycle-hooks), [hook trust](https://learn.chatgpt.com/docs/hooks) |
 
-公共输入为 stdin 的一个 JSON 对象：session_id、transcript_path、cwd、hook_event_name、permission_mode；Codex 另有 model，turn 事件有 turn_id。本包不读取 transcript，不保存 prompt、原始工具输入输出或凭据。准备期仅保留原时间、哈希调用身份、插件/功能选择器、已知成败；未知结果保持 null。
+公共输入为 stdin 的一个 JSON 对象：session_id、transcript_path、cwd、hook_event_name、permission_mode；Codex 另有 model，turn 事件有 turn_id。网站同意并绑定后，本包在本机读取 transcript：Claude Code、Codex 的会话日志用于统计用量、判断技能是否用成，Antigravity 的会话数据库只用于统计用量；只提取需要的字段。不保存、不上传 prompt、原始工具输入输出或凭据。准备期仅保留原时间、哈希调用身份、插件/功能选择器、已知成败；未知结果保持 null。
 
 | 使用事件 | Claude 附加字段 | Codex 附加字段 / 处理 | 官方参考 |
 |---|---|---|---|

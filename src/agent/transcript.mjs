@@ -4,6 +4,9 @@ import {basename, dirname, isAbsolute, join, relative, sep} from 'node:path';
 import {computeKey, computeRouteId, computeTokenTotal, sumComputeUsage, tokenCount, knownSum} from '../core/compute.js';
 import {readAntigravityTurns} from './antigravity.mjs';
 
+/** One id per skill, turn and plugin, so a named skill and a later read of the same skill are one use. */
+export const skillFactId = (channel, turnKey, owner, feature) => computeKey('skill', channel, turnKey, owner, feature);
+
 const sessionPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const codexFilename = /^rollout-.+-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.jsonl$/i;
 const maxLineBytes = 16 * 1024 * 1024;
@@ -26,6 +29,16 @@ export function transcriptLocator(payload, channel) {
     ? { sessionKey, turnKey, path } : null;
 }
 
+/** SessionStart names the journal before any turn exists. */
+export function sessionLocator(payload, channel) {
+  if (channel !== 'claude' && channel !== 'codex') return null;
+  const {session_id:id, transcript_path:path} = payload;
+  if (typeof id !== 'string' || !sessionPattern.test(id) || typeof path !== 'string' || !isAbsolute(path)) return null;
+  const session = id.toLowerCase(), name = basename(path);
+  return (channel === 'claude' ? name.slice(0, -6).toLowerCase() : codexFilename.exec(name)?.[1].toLowerCase()) === session
+    ? {sessionKey:computeKey(channel, session), path} : null;
+}
+
 async function locateRollout(root, sessionKey, depth = 0) {
   const matches = [];
   for (const item of await readdir(root, {withFileTypes:true})) {
@@ -38,7 +51,7 @@ async function locateRollout(root, sessionKey, depth = 0) {
   return matches;
 }
 
-async function transcriptFile(home, channel, locator) {
+export async function transcriptFile(home, channel, locator) {
   const folder = channel === 'claude' ? 'projects' : 'sessions';
   const root = join(await realpath(home),folder);
   if (await realpath(root) !== root) return null;
@@ -60,7 +73,7 @@ async function transcriptFile(home, channel, locator) {
 }
 
 /** A fixed-size snapshot; incomplete trailing lines can be read in the next sender round. */
-async function* jsonl(file) {
+export async function* journalLines(file) {
   const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const entry = await handle.stat();
@@ -135,6 +148,10 @@ async function readClaude(lines, sessionKey, wanted, stoppedAt) {
     }
     // The tool edge cancels the previous answer candidate. Only a subsequent
     // assistant record can finalize the plugin-bearing reply.
+    if (typeof entry.attributionSkill === 'string') {
+      const id = skillFactId('claude', turn.key, entry.attributionSkill, `skill:${entry.attributionSkill.split(':')[1]}`);
+      if (wanted.has(id)) turn.facts.add(id);
+    }
     if (tool) turn.answerAt = null;
     if (typeof message.id !== 'string' || !message.id || typeof entry.requestId !== 'string' || !entry.requestId) continue;
     const call = claudeCall(message);
@@ -209,17 +226,19 @@ async function readCodex(lines, sessionKey, wanted) {
   return turns;
 }
 
+export const unreadableJournal = error => error instanceof SyntaxError
+  || ['ENOENT','ENOTDIR','EACCES','EPERM','ELOOP','AGENT_TRANSCRIPT_LINE_TOO_LONG'].includes(error?.code ?? error?.message);
+
 /** Reads the native journal only inside its channel's home, and returns an allowlisted projection. */
 export async function readComputeTurns(home, channel, locator, wanted, stoppedAt) {
   try {
     if (channel === 'antigravity') return await readAntigravityTurns(home, locator, wanted);
     const path = await transcriptFile(home, channel, locator);
     if (!path) return [];
-    const lines = jsonl(path);
+    const lines = journalLines(path);
     return await (channel === 'claude' ? readClaude(lines, locator.sessionKey, wanted, stoppedAt) : readCodex(lines, locator.sessionKey, wanted));
   } catch (error) {
-    if (['ENOENT','ENOTDIR','EACCES','EPERM','ELOOP','AGENT_TRANSCRIPT_LINE_TOO_LONG'].includes(error?.code ?? error?.message)
-      || error instanceof SyntaxError) return [];
+    if (unreadableJournal(error)) return [];
     throw Error('AGENT_TRANSCRIPT_READ_FAILED');
   }
 }

@@ -138,7 +138,7 @@ export class AgentStore {
   async eligible(catalog,now=Date.now()){
     const cutoff=now-catalog.settings.backfillWindowDays*86400000,result=[];
     for(const row of await this.rows()){
-      if(!['attributed','unverified'].includes(row.disposition)||!owner(row)||Date.parse(row.occurredAt)<cutoff||Date.parse(row.occurredAt)>now||(row.success===null&&catalog.settings.countUnconfirmedCalls!==true))continue;
+      if(!['attributed','unverified'].includes(row.disposition)||!owner(row)||Date.parse(row.occurredAt)<cutoff||Date.parse(row.occurredAt)>now||(row.success===null&&(catalog.settings.countUnconfirmedCalls!==true||row.channel==='codex'&&row.feature.startsWith('skill:'))))continue; // Codex skill results come from its journal.
       const matches=catalog.plugins.filter(item=>item.channel===row.channel&&(row.remote?item.remotePluginId===row.remote.remotePluginId:item.pluginId===row.pluginId));
       const owners=[...new Map(matches.map(item=>[item.hanaRef,item])).values()];
       if(owners.length===1)result.push({...row,hanaRef:owners[0].hanaRef});
@@ -164,5 +164,5 @@ export class AgentStore {
     if(['success','channel','feature','occurredAt'].some(key=>row[key]!==wire[key]))throw new Error('AGENT_FACT_CHANGED');
     await atomicJSON(path,{...row,wire});return wire;
   });}
-  async withdraw(){return this.mutate(async()=>{await rm(this.dir,{recursive:true,force:true});await rm(this.installDir,{recursive:true,force:true});await rm(this.computeDir,{recursive:true,force:true});await rm(this.stopDir,{recursive:true,force:true});await rm(join(this.root,'remote-inventory-diagnostics.json'),{force:true});});}
+  async withdraw(){return this.mutate(async()=>{await rm(this.dir,{recursive:true,force:true});await rm(this.installDir,{recursive:true,force:true});await rm(this.computeDir,{recursive:true,force:true});await rm(this.stopDir,{recursive:true,force:true});await rm(join(this.root,'skill-sessions'),{recursive:true,force:true});await rm(join(this.root,'remote-inventory-diagnostics.json'),{force:true});});}
 }
