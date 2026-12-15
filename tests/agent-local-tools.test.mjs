@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {mkdtemp, readFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {callTool, toolDescriptions} from '../src/agent/tools.mjs';
-import {finishWithdrawal} from '../src/agent/withdraw.mjs';
+import {callTool, toolDescriptions} from '../lib/agent/tools.mjs';
+import {finishWithdrawal} from '../lib/agent/withdraw.mjs';
 
 const origin = 'http://127.0.0.1:9183';
 const website = 'http://127.0.0.1:9184';
