@@ -82,6 +82,7 @@
     "test": "node --test --test-reporter=tap tests/*.test.mjs tests/crash/*.test.mjs",
     "test:mutations": "node tools/mutations.mjs",
     "check": "node tools/check.mjs",
+    "check:server-wire": "node --experimental-strip-types tools/check-server-wire.mjs",
     "preflight:host": "node tools/preflight.mjs",
     "samples": "node tools/samples.mjs",
     "test:detached": "node tools/detached.mjs",
