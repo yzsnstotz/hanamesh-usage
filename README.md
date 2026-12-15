@@ -2,6 +2,8 @@
 
 HanaMesh Usage shows which plugins you installed, opened, used or removed in DeepSeek Harness (DSH). You can see which records reached HanaMesh, which are waiting and which stayed on this device.
 
+**Using Claude Code or Codex?** See the [agent plugin guide](agent/README.md). This page covers only DSH, including its recording switch and defaults. The agent plugin has its own consent step and does not upload activity by default.
+
 ## Install
 
 The HanaMesh desktop client comes with the suite. If you already added the suite to DSH, it includes Usage and Core alongside Market and Theme. Skip installation and open the Usage tab.
@@ -48,14 +50,14 @@ Removing a package does not request deletion of server records.
 
 Usage declares DSH peers from 0.2.0-rc.2 through 0.3.x, excluding 0.4 prereleases. The suite above starts at DSH 0.2.2-rc.1. Use Node.js 24.13.1 or later in the 24.x line.
 
-The standalone package does not install Core. Core supplies the HanaMesh tab area, device identity, recording preference and signatures. If installation reports missing peers and the tab is absent, check your DSH version and make sure Core and Usage are enabled in the same profile. Some events stay local, for example when the upload window has expired.
+The standalone package does not install Core. Without Core, Usage does not report anything and there is no Usage tab to view records. Core supplies the HanaMesh tab area, device identity, recording preference and signatures. If installation reports missing peers and the tab is absent, check your DSH version and make sure Core and Usage are enabled in the same profile. Some events stay local, for example when the upload window has expired.
 
 ## What gets sent
 
 Usage reads the reporting address from Core. The suite defaults to `api.hanamesh.com`. While recording is on, Usage checks upload settings and sends signed batches for a registered device.
 
 - Each event includes a device ID, plugin reference, action, time, event ID, nonce and signature. It may also identify the source plugin and target app or session.
-- A usage receipt can include the provider, model and call count. Related compute events can include the DSH channel, the linked use event ID and counts for input, output, cache and reasoning tokens.
+- A usage receipt can include the provider, model and call count. Related compute events carry their own provider, model and call count. They can also include the DSH channel, the linked use event ID and counts for input, output, cache and reasoning tokens. From 0.5.3, they can include the smallest prompt size, in tokens, among the related requests. This is a number, not prompt text.
 - These event fields exclude prompts, replies, file contents and credentials. Local session summaries stay on this device.
 - Reading server records and contributions uses signed requests that can include a device ID, time window or page cursor. Withdrawal sends a signed deletion request for this device.
 
