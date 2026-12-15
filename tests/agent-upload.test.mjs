@@ -1,7 +1,8 @@
 import {agentHome} from './fixtures/agent.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {rm} from 'node:fs/promises';
+import {validateCatalog} from '../src/agent/catalog.mjs';
+import {readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash,generateKeyPairSync,sign,verify} from 'node:crypto';
 import {AgentStore} from '../src/agent/store.mjs';
@@ -21,6 +22,25 @@ async function fixture(t,channel='codex'){
  const row={factId:'a'.repeat(64),channel:'codex',pluginId:'target@market',feature:'mcp:echo',success:true,occurredAt:'2026-10-15T10:00:00.000Z',disposition:'attributed'};
  return {r,row,request,calls,posted,catalog,consentId,setConsent(value){consent=value;}};
 }
+test('a future channel is skipped before caching and uploading Claude activity',async t=>{
+ const f=await fixture(t,'claude'),[claude]=f.catalog.plugins;
+ f.catalog.plugins.unshift({...claude,channel:'gemini-future',hanaRef:'future-target'});
+ const expected={...f.catalog,plugins:[claude]};
+ assert.deepEqual(validateCatalog(f.catalog),expected);
+ assert.equal(f.catalog.plugins.length,2);
+ await f.r.store.record({...f.row,channel:'claude'},true);
+ await uploadOnce(f.r,{now:Date.parse('2026-10-16T00:00:00.000Z'),request:f.request});
+ assert.deepEqual(f.r.cachedCatalog.value,expected);
+ assert.deepEqual(JSON.parse(await readFile(join(f.r.agentHome,'catalog.json'),'utf8')),expected);
+ assert.deepEqual(f.posted.filter(row=>row.action==='use').map(row=>[row.channel,row.hanaRef]),[['claude','hana-target']]);
+});
+test('a future channel cannot hide an invalid Claude plugin or malformed row',async t=>{
+ const {catalog}=await fixture(t,'claude'),[claude]=catalog.plugins;
+ const future={...claude,channel:'gemini-future'};
+ for(const invalid of [{...claude,pluginId:'wrong'},null,'claude',[],{}]){
+  assert.throws(()=>validateCatalog({...catalog,plugins:[future,invalid]}),{message:'AGENT_CATALOG_INVALID'});
+ }
+});
 test('no network before consent, catalog unavailable does not downgrade, unlisted names do not upload',async t=>{
  const f=await fixture(t);f.setConsent('withheld');
  assert.equal((await uploadOnce(f.r,{request:()=>assert.fail('network before consent')})).state,'withheld');
