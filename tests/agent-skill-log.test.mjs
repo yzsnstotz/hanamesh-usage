@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash,generateKeyPairSync,sign} from 'node:crypto';
-import {appendFile,cp,mkdir,readFile,readdir,realpath,stat,symlink,writeFile} from 'node:fs/promises';
+import {appendFile,chmod,cp,mkdir,readFile,readdir,realpath,stat,symlink,truncate,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {agentHome} from './fixtures/agent.mjs';
 import {AgentStore} from '../lib/agent/store.mjs';
 import {uploadOnce} from '../lib/agent/upload.mjs';
-import {rememberSession,skillLogStatus} from '../lib/agent/skill-log.mjs';
+import {pruneSessions,rememberSession,skillLogStatus} from '../lib/agent/skill-log.mjs';
 import {projectHook,hookCallIdentity,hookOutcome} from '../lib/agent/project.mjs';
 import {transcriptLocator} from '../lib/agent/transcript.mjs';
 import {computeKey} from '../lib/core/compute.js';
@@ -136,6 +136,13 @@ test('a problem in the skill check never stops other uploads, and is shown local
   const f=await fixture(t);await f.start();await writeFile(join(f.host,'config.toml'),'[plugins."alpha@m"]\nenabled = true\n[plugins."gone@m"]\nenabled = true\n');await f.write([meta,...read(1,1,f.alpha)]);await f.upload();
   await writeFile(join(f.host,'config.toml'),'[plugins."alpha@m"]\nenabled = true\n');await f.upload();assert.deepEqual(f.uses(),['h-alpha skill:fruit'],'retried once the list is readable');assert.equal((await skillLogStatus(f.r)).message,null);
 });
+test('an unchanged journal is not looked at again, and a marker that cannot be opened is kept',async t=>{
+  const f=await fixture(t);await f.start();await f.write([meta,...read(1,1,f.alpha)]);await f.upload();assert.equal(f.uses().length,1);
+  await writeFile(join(f.host,'config.toml'),'[plugins."gone@m"]\nenabled = true\n');await f.upload();assert.equal((await skillLogStatus(f.r)).failedSessions,0,'the plugin list is not read again');
+  if(process.platform==='win32'||process.getuid()===0)return;
+  const dir=join(f.root,'skill-sessions'),[name]=await readdir(dir);await chmod(join(dir,name),0);
+  await pruneSessions(f.r,0);await f.upload();assert.deepEqual(await readdir(dir),[name]);
+});
 test('turns before the consent or before this version saw the session are never counted',async t=>{
   const late=await fixture(t);late.state.changedAt=clock(15);await late.start();await late.write([meta,...read(1,1,late.alpha),...read(2,20,late.alpha)]);await late.upload();assert.equal(late.uses().length,1);
   const seen=await fixture(t);await seen.start(clock(15));await seen.write([meta,...read(1,1,seen.alpha),...read(2,20,seen.alpha)]);await seen.upload();assert.equal(seen.uses().length,1);
@@ -147,6 +154,8 @@ test('a journal shape this version does not know counts nothing and is reported 
     const f=await fixture(t);await f.start();await f.write([meta,...read(1,1,f.alpha,patch)]);await f.upload();
     assert.deepEqual(f.uses(),[]);const status=await skillLogStatus(f.r);assert.equal(status.unreadableSessions,1);assert.match(status.message,/读不出来/);
   }
+  const old=await fixture(t);await old.start(clock(15));await old.write([meta,...read(1,1,old.alpha,{source:undefined})]);await old.upload();assert.equal((await skillLogStatus(old.r)).message,null,'an old turn is not reported');
+  const large=await fixture(t);await large.start();await large.write([meta]);await truncate(large.journal,128*1024*1024+1);await large.upload();assert.equal((await skillLogStatus(large.r)).unreadableSessions,1,'too large');
   const gone=await fixture(t);await gone.start();await gone.write([meta,...read(1,1,gone.alpha).filter(row=>row.payload.type!=='item_completed')]);await gone.upload();
   assert.deepEqual(gone.uses(),[]);assert.equal((await skillLogStatus(gone.r)).unreadableSessions,1);
 });

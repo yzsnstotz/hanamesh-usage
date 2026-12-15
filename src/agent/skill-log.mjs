@@ -149,7 +149,7 @@ export async function collectSkillUse(r, agreedAt) {
   const inventories = new Map();
   for (const file of await sessionFiles(r)) {
     let session;
-    try { session = await readJSON(file, null); } catch { await rm(file, {force:true}); continue; }
+    try { session = await readJSON(file, null); } catch (error) { if (error instanceof SyntaxError) await rm(file, {force:true}); continue; }
     if (!session) continue;
     const next = {...session, problem:null};
     try { await collectSession(r, session, next, agreedAt, inventories); }
@@ -160,17 +160,22 @@ export async function collectSkillUse(r, agreedAt) {
 
 async function collectSession(r, session, next, agreedAt, inventories) {
   const {channel, locator, at:seenAt} = session, home = channel === r.host.channel ? r.host.home : hostContext({...r.env, HANAMESH_AGENT_CHANNEL:channel}).home;
-  if (!inventories.has(channel)) {
-    const installed = await installedPlugins(channel, home, {remote:{env:r.env, timeoutMs:r.config.requestTimeoutMs}});
-    inventories.set(channel, {installed, paths:await skillPaths(installed)});
-  }
-  let found;
+  let path, found;
   try {
-    const path = await transcriptFile(home, channel, locator);
+    path = await transcriptFile(home, channel, locator);
     if (!path) return;
     const {size, mtimeMs} = await stat(path);
     next.seen = `${size}:${mtimeMs}`;
     if (next.seen === session.seen) { next.problem = session.problem; return; }
+  } catch (error) {
+    if (['ENOENT','ENOTDIR'].includes(error.code)) return;
+    throw error;
+  }
+  if (!inventories.has(channel)) {
+    const installed = await installedPlugins(channel, home, {remote:{env:r.env, timeoutMs:r.config.requestTimeoutMs}});
+    inventories.set(channel, {installed, paths:await skillPaths(installed)});
+  }
+  try {
     found = await (channel === 'claude' ? claudeSkills : codexSkills)(journalLines(path), {sessionKey:locator.sessionKey, agreedAt, seenAt, ...inventories.get(channel)});
   } catch (error) {
     if (['ENOENT','ENOTDIR'].includes(error.code)) return;
@@ -201,7 +206,8 @@ export async function skillLogStatus(r) {
 
 export async function pruneSessions(r, cutoff) {
   for (const file of await sessionFiles(r)) {
-    const session = await readJSON(file, null).catch(() => null);
+    let session;
+    try { session = await readJSON(file, null); } catch (error) { if (!(error instanceof SyntaxError)) continue; } // A busy file is not a damaged one.
     if (!(Date.parse(session?.at) >= cutoff)) await rm(file, {force:true});
   }
 }

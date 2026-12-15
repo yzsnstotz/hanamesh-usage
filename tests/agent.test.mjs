@@ -33,6 +33,9 @@ test('parallel host environments choose the installed host, and sender ownership
  const env={CODEX_HOME:'/isolated/cx',CLAUDE_CONFIG_DIR:'/isolated/cc'};
  assert.equal(hostContext(env,'/isolated/cc/plugins/cache/market/usage/1').channel,'claude');
  assert.equal(hostContext(env,'/isolated/cx/plugins/cache/market/usage/1').channel,'codex');
+ // CODEX_HOME in the shell only names Codex's own folder; a plugin Claude Code loads from elsewhere (--plugin-dir) stays Claude.
+ assert.equal(hostContext({CODEX_HOME:'/isolated/cx'},'/work/hanamesh').channel,'claude');
+ assert.equal(hostContext({CODEX_HOME:'/isolated/cx'},'/Users/u/.claude/plugins/cache/m/hanamesh/1').channel,'claude');
  const root=await agentHome(t,'hm-agent-lock-');
  const {senderLock}=await import('../src/agent/sender-lock.mjs');
  const release=await senderLock(root);assert.equal(typeof release,'function');assert.equal(await senderLock(root),null);await release();
