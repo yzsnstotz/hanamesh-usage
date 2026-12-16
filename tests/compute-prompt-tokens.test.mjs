@@ -141,6 +141,24 @@ test('DSH: each assistant/message is one call; an unreported cache field makes t
   assert.equal(computeForTerminal(session([{inputTokens:10, outputTokens:1}]), end, record).promptTokens, null);
 });
 
+test('DSH: Google omits a zero cached count, so seven Gemini models count an unreported read as zero per call',()=>{
+  const run = (provider, model, messages) => computeForTerminal({inheritedEventCount:0, events:[{type:'turn/start', seq:0, data:{turn:1}},
+    ...messages.map((usage, i) => ({type:'assistant/message', seq:i + 1, data:{turn:1, usage}}))]}, {type:'turn/end', seq:9, data:{turn:1}},
+    {provider:{state:'reported', value:provider}, model:{state:'reported', value:model}, execution:{turn:1}});
+  const miss = {inputTokens:20000, outputTokens:5}, hit = {inputTokens:100, outputTokens:5, cacheReadTokens:27000};
+  for (const model of ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash']) {
+    const mixed = run('google', model, [miss, hit, hit]);
+    assert.equal(mixed.cacheReadTokens, 54000); assert.equal(mixed.inputTokens, 20200);
+    assert.equal(mixed.cacheWriteTokens, null);             // only the read count is known to be omitted at zero
+    assert.equal(run('google', model, [miss, miss]).cacheReadTokens, 0);
+  }
+  for (const [provider, model] of [['deepseek', 'deepseek-chat'], ['openai', 'gpt-6.3-astra'], ['google', 'gemini-3.1-pro-preview'], ['openrouter', 'gemini-3.6-flash']]) {
+    assert.equal(run(provider, model, [miss, hit]).cacheReadTokens, null);
+  }
+  assert.equal(run('google', 'gemini-3.6-flash', [{...miss, cacheReadTokens:-1}]).cacheReadTokens, null);   // reported but invalid
+  assert.equal(run('google', 'gemini-3.6-flash', [{outputTokens:5}]), null);                                // input is still required
+});
+
 test('Antigravity copies of one request keep one copy whole (smaller prompt), never a mix of per-field maxima',async t=>{
   const home = await agentHome(t, 'prompt-agy-copies-'), cid = '30000000-0000-4000-8000-000000000003', base = Math.floor(Date.parse('2026-12-13T00:00:00.000Z') / 1000);
   const varint = n => { const out = []; let v = BigInt(n); do { let b = Number(v & 0x7fn); v >>= 7n; if (v) b |= 0x80; out.push(b); } while (v); return Buffer.from(out); };

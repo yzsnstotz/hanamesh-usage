@@ -46,6 +46,12 @@ function usagePayloads(events: readonly EventObservation[], startSeq: number, en
     && object(event.data).turn === turn).map(event => object(event.data).usage);
 }
 
+// Google leaves cached_content_token_count out when it is zero (googleapis v1beta/generative_service.proto; ProtoJSON omits
+// default values) and DSH forwards only counts above zero, so for these models an unreported read is a zero read. The list is
+// the one server Provider Registry prices the same way.
+const omitsZeroReads = new Set(['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite',
+  'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash']);
+
 /** Uses the same route and ownership window as the persisted DSH summary. */
 export function computeForTerminal(session: SessionObservation, end: EventObservation, record: Declaration): ComputeUsage | null {
   const {provider, model, execution} = record;
@@ -55,15 +61,17 @@ export function computeForTerminal(session: SessionObservation, end: EventObserv
   if (!start) return null;
   const calls = usagePayloads(session.events, start.seq, end.seq, execution.turn).map(payload => {
     const value = object(payload);
+    const cacheReadTokens = value.cacheReadTokens === undefined && provider.value === 'google' && omitsZeroReads.has(model.value)
+      ? 0 : tokenCount(value.cacheReadTokens);
     return {
       provider:provider.value, model:model.value, calls:1,
       inputTokens:tokenCount(value.inputTokens), outputTokens:tokenCount(value.outputTokens),
-      cacheReadTokens:tokenCount(value.cacheReadTokens), cacheWriteTokens:tokenCount(value.cacheWriteTokens),
+      cacheReadTokens, cacheWriteTokens:tokenCount(value.cacheWriteTokens),
       cacheWrite5mTokens:null, cacheWrite1hTokens:null, reasoningTokens:tokenCount(value.reasoningTokens),
       totalTokens:tokenCount(value.totalTokens),
       // DSH TokenUsage is normalized per upstream provider into disjoint counts, "billed input = sum of the three"
       // (@deepseek-ai/dsh-llm lib/types/types.d.ts TokenUsage); an unreported field leaves the prompt unknown.
-      promptTokens:knownSum(tokenCount(value.inputTokens), tokenCount(value.cacheReadTokens), tokenCount(value.cacheWriteTokens)),
+      promptTokens:knownSum(tokenCount(value.inputTokens), cacheReadTokens, tokenCount(value.cacheWriteTokens)),
     };
   });
   return sumComputeUsage(calls);
