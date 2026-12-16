@@ -6,7 +6,9 @@ my $json=JSON::PP->new->utf8->canonical;
 my $action=shift(@ARGV)//''; my $plugin=abs_path(dirname(__FILE__).'/..');
 my $shared=$ENV{HANAMESH_SHARED_HOME}//(($ENV{HOME}//'').'/.hanamesh-shared');
 sub fail { die "$_[0]\n"; }
-sub host_channel {return $ENV{HANAMESH_AGENT_CHANNEL}//($plugin=~m{/\.gemini/config/plugins/}?'antigravity':($plugin=~m{/\.codex/plugins/cache/}||($ENV{CODEX_HOME}&&index($plugin,$ENV{CODEX_HOME}.'/')==0))?'codex':'claude');}
+# Same rule as hostContext in runtime.mjs; comparing folders by device and inode covers links and letter case.
+sub inside {my @home=stat($_[0]//'') or return 0;for(my $p=dirname($plugin);;$p=dirname($p)){my @s=stat($p);return 1 if @s&&$s[0]==$home[0]&&$s[1]==$home[1];return 0 if $p eq dirname($p);}}
+sub host_channel {return $ENV{HANAMESH_AGENT_CHANNEL}//($plugin=~m{/\.gemini/config/plugins/}?'antigravity':(inside($ENV{CLAUDE_CONFIG_DIR})||$plugin=~m{/\.claude/plugins/cache/})?'claude':(inside($ENV{CODEX_HOME}||($ENV{HOME}//'').'/.codex')||$plugin=~m{/\.codex/plugins/cache/})?'codex':'claude');}
 # Antigravity hooks send camelCase fields with one toolCall (https://antigravity.google/docs/hooks/).
 sub native_payload {my($p)=@_;return $p unless host_channel() eq 'antigravity'&&ref($p) eq 'HASH';my $c=ref($p->{toolCall}) eq 'HASH'?$p->{toolCall}:{};my $failed=defined($p->{error})&&(ref($p->{error})||$p->{error} ne '');
  return {hook_event_name=>$p->{hookEventName},session_id=>$p->{conversationId},tool_call_id=>$c->{id},tool_name=>$c->{name},tool_input=>ref($c->{args}) eq 'HASH'?$c->{args}:{},(($p->{hookEventName}//'') eq 'PostToolUse'?(tool_response=>{failed=>$failed?JSON::PP::true:JSON::PP::false,completed=>($failed||exists($p->{result}))?JSON::PP::true:JSON::PP::false}):())};}
