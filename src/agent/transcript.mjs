@@ -176,14 +176,15 @@ function codexCall(usage, provider, model) {
   const cached = tokenCount(usage?.cached_input_tokens);
   const outputTokens = tokenCount(usage?.output_tokens);
   const reasoning = tokenCount(usage?.reasoning_output_tokens);
-  if (input === null || cached === null || cached > input || outputTokens === null) return null;
+  const written = tokenCount(usage?.cache_write_input_tokens), plain = input - cached - (written ?? 0);
+  if (input === null || cached === null || plain < 0 || outputTokens === null) return null;
   return {
-    provider, model, inputTokens:input - cached, cacheReadTokens:cached, outputTokens,
+    provider, model, inputTokens:plain, cacheReadTokens:cached, outputTokens,
     reasoningTokens:reasoning !== null && reasoning <= outputTokens ? reasoning : null,
-    cacheWriteTokens:tokenCount(usage.cache_write_input_tokens), cacheWrite5mTokens:null, cacheWrite1hTokens:null,
+    cacheWriteTokens:written, cacheWrite5mTokens:null, cacheWrite1hTokens:null,
     totalTokens:tokenCount(usage.total_tokens),
-    // OpenAI: input_tokens already includes input_tokens_details.cached_tokens and there is no billed cache write, so the
-    // prompt length is input_tokens itself (https://platform.openai.com/docs/guides/prompt-caching#requirements).
+    // OpenAI: input_tokens already includes the cached and the cache-write tokens, so the prompt length is input_tokens itself
+    // (https://platform.openai.com/docs/guides/prompt-caching#requirements).
     promptTokens:input,
   };
 }
