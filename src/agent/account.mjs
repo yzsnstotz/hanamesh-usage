@@ -93,7 +93,7 @@ export async function devices(r) {
 }
 
 export async function bind(r) {
-  const value = await refreshOnboarding(r, {link:true});
+  const value = await refreshOnboarding(r, {link:true, reopen:true});
   return value.state === 'pending' ? {state:value.state, websiteUrl:value.url, expiresAt:value.expiresAt} : {state:value.state};
 }
 

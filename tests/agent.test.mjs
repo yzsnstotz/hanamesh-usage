@@ -1,10 +1,10 @@
 import {agentHome} from './fixtures/agent.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdir,rm,readFile,readdir,writeFile} from 'node:fs/promises';
+import {copyFile,mkdir,rm,readFile,readdir,symlink,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {existsSync} from 'node:fs';
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 
 const installed=[{pluginId:'target@market',pluginName:'target',marketplace:'market',root:'/isolated/plugins/target',mcpServers:['probe'],skills:['hello']}];
 test('agent projection entry exists',()=>assert.ok(existsSync(new URL('../src/agent/project.mjs',import.meta.url)),'agent projection must exist'));
@@ -35,6 +35,25 @@ test('CODEX_HOME written in another letter case still names the folder Codex loa
  const env={CODEX_HOME:join(base,'codexdata')};if(!existsSync(env.CODEX_HOME))return t.skip('the disk tells letter case apart');
  assert.equal(hostContext(env,plugin).channel,'codex');
  assert.equal(hostContext(env,other).channel,'claude');
+});
+test('a linked ~/.codex without CODEX_HOME is still Codex, in Node and in the launcher',{skip:process.platform==='win32'},async t=>{
+ const base=await agentHome(t,'hm-agent-link-'),home=join(base,'home'),real=join(base,'dotfiles/codex'),claude=join(base,'dotfiles/claude');
+ await mkdir(home);
+ for(const [dir,name] of [[real,'.codex'],[claude,'.claude']]){const plugin=join(dir,'plugins/cache/m/hanamesh/1');await mkdir(join(plugin,'bin'),{recursive:true});await copyFile('agent/bin/runtime-bootstrap.pl',join(plugin,'bin/runtime-bootstrap.pl'));await symlink(dir,join(home,name));}
+ const runtime=new URL('../src/agent/runtime.mjs',import.meta.url).href;
+ const seen=(env,plugin)=>{
+  const full={PATH:'/usr/bin:/bin',HOME:home,...env};
+  const node=spawnSync(process.execPath,['--input-type=module','-e',`import {hostContext} from ${JSON.stringify(runtime)};process.stdout.write(hostContext(process.env,${JSON.stringify(plugin)}).channel)`],{env:full,encoding:'utf8'});
+  // The launcher names the session file by its own channel; load the script up to that rule and ask it.
+  const perl=spawnSync('/usr/bin/perl',['-e','my $f=shift;open my $h,"<",$f or die;my $s="";while(<$h>){last if /^# Antigravity hooks send/;$s.=$_}$s=~s/__FILE__/q{$f}/;$s=~s/\\$f/$f/;@ARGV=("status");eval $s."print host_channel();";die $@ if $@;',join(plugin,'bin/runtime-bootstrap.pl')],{env:full,encoding:'utf8'});
+  assert.equal(node.status,0,node.stderr);assert.equal(perl.status,0,perl.stderr);return [node.stdout,perl.stdout];
+ };
+ const cx=join(home,'.codex/plugins/cache/m/hanamesh/1'),cc=join(home,'.claude/plugins/cache/m/hanamesh/1');
+ assert.deepEqual(seen({},cx),['codex','codex']);
+ assert.deepEqual(seen({CODEX_HOME:join(home,'.codex')},cx),['codex','codex']);
+ assert.deepEqual(seen({},cc),['claude','claude']);
+ assert.deepEqual(seen({CODEX_HOME:join(home,'.codex')},cc),['claude','claude']);
+ assert.deepEqual(seen({CLAUDE_CONFIG_DIR:join(home,'.claude'),CODEX_HOME:join(home,'.codex')},cc),['claude','claude']);
 });
 test('parallel host environments choose the installed host, and sender ownership excludes a live process',async t=>{
  const {hostContext}=await import('../src/agent/runtime.mjs');

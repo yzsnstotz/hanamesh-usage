@@ -76,15 +76,15 @@ test('Claude: each message/request pair is one request; prompt = input + cache r
   assert.equal(turn.compute.promptTokens, 1012);            // cache_creation counts in Claude's prompt length
 });
 
-const codexTurn = async (t, extra) => {
+const codexTurn = async (t, extra, counts = [[230000, 200000], [240000, 220000]]) => {
   const home = await agentHome(t, 'prompt-codex-'), dir = join(home, 'sessions', '2026', '12', '03'), tid = '20000000-0000-4000-8000-000000000002';
   await mkdir(dir, {recursive:true});
   const tokens = (input, cached, total) => ({input_tokens:input, cached_input_tokens:cached, output_tokens:1, total_tokens:total, ...extra});
   const entry = (type, payload, seconds) => ({type, payload, timestamp:at(seconds)});
   await writeFile(join(dir, 'rollout-2026-12-03T00-00-00-' + sid + '.jsonl'), journal([
     entry('session_meta', {id:sid, model_provider:'openai'}, 0), entry('turn_context', {turn_id:tid, model:'gpt-fixture'}, 1),
-    entry('event_msg', {type:'token_count', info:{last_token_usage:tokens(230000, 200000, 230001), total_token_usage:{total_tokens:230001}}}, 2),
-    entry('event_msg', {type:'token_count', info:{last_token_usage:tokens(240000, 220000, 240001), total_token_usage:{total_tokens:470002}}}, 3),
+    ...counts.map(([input, cached], i) => entry('event_msg', {type:'token_count', info:{last_token_usage:tokens(input, cached, input + 1),
+      total_token_usage:{total_tokens:counts.slice(0, i + 1).reduce((sum, [n]) => sum + n + 1, 0)}}}, 2 + i / 10)),
     entry('event_msg', {type:'task_complete', turn_id:tid}, 4),
   ]));
   const locator = transcriptLocator({session_id:sid, turn_id:tid}, 'codex');
@@ -96,6 +96,21 @@ test('Codex: the prompt is input_tokens, which already includes cached tokens; a
     assert.equal(compute.promptTokens, 230000);             // not 230000 + 200000 cached
     assert.equal(compute.inputTokens + compute.cacheReadTokens, 470000);
   }
+});
+
+test('Codex: a reported cache write is part of input_tokens and leaves the plain input once',async t=>{
+  const parts = ({compute:c}) => [c.inputTokens, c.cacheReadTokens, c.cacheWriteTokens];
+  const one = await codexTurn(t, {cache_write_input_tokens:300}, [[1000, 600]]);
+  assert.deepEqual(parts(one), [100, 600, 300]);            // three disjoint parts add up to input_tokens
+  assert.equal(one.compute.promptTokens, 1000); assert.equal(one.compute.totalTokens, 1001);
+  assert.deepEqual(parts(await codexTurn(t, {cache_write_input_tokens:0}, [[1000, 600]])), [400, 600, 0]);
+  assert.deepEqual(parts(await codexTurn(t, {}, [[1000, 600]])), [400, 600, null]);   // unreported stays unreported
+  assert.deepEqual(parts(await codexTurn(t, {cache_write_input_tokens:400}, [[1000, 600]])), [0, 600, 400]);
+  assert.equal(await codexTurn(t, {cache_write_input_tokens:401}, [[1000, 600]]), undefined);
+  const many = await codexTurn(t, {cache_write_input_tokens:300}, [[1000, 600], [2000, 1500]]);
+  assert.deepEqual(parts(many), [300, 2100, 600]);
+  const shares = splitComputeUsage(many.compute, ['a', 'b', 'c']).map(share => parts(share));
+  assert.equal(shares.flat().reduce((sum, n) => sum + n, 0), 3000);
 });
 
 test('Antigravity: each generation is one request; prompt = uncached input + cached input',async t=>{
@@ -124,6 +139,24 @@ test('DSH: each assistant/message is one call; an unreported cache field makes t
   const known = computeForTerminal(session([{inputTokens:10, outputTokens:1, cacheReadTokens:300000, cacheWriteTokens:0}, {inputTokens:4, outputTokens:1, cacheReadTokens:6, cacheWriteTokens:0}]), end, record);
   assert.equal(known.promptTokens, 10);
   assert.equal(computeForTerminal(session([{inputTokens:10, outputTokens:1}]), end, record).promptTokens, null);
+});
+
+test('DSH: Google omits a zero cached count, so seven Gemini models count an unreported read as zero per call',()=>{
+  const run = (provider, model, messages) => computeForTerminal({inheritedEventCount:0, events:[{type:'turn/start', seq:0, data:{turn:1}},
+    ...messages.map((usage, i) => ({type:'assistant/message', seq:i + 1, data:{turn:1, usage}}))]}, {type:'turn/end', seq:9, data:{turn:1}},
+    {provider:{state:'reported', value:provider}, model:{state:'reported', value:model}, execution:{turn:1}});
+  const miss = {inputTokens:20000, outputTokens:5}, hit = {inputTokens:100, outputTokens:5, cacheReadTokens:27000};
+  for (const model of ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash']) {
+    const mixed = run('google', model, [miss, hit, hit]);
+    assert.equal(mixed.cacheReadTokens, 54000); assert.equal(mixed.inputTokens, 20200);
+    assert.equal(mixed.cacheWriteTokens, null);             // only the read count is known to be omitted at zero
+    assert.equal(run('google', model, [miss, miss]).cacheReadTokens, 0);
+  }
+  for (const [provider, model] of [['deepseek', 'deepseek-chat'], ['openai', 'gpt-6.3-astra'], ['google', 'gemini-3.1-pro-preview'], ['openrouter', 'gemini-3.6-flash']]) {
+    assert.equal(run(provider, model, [miss, hit]).cacheReadTokens, null);
+  }
+  assert.equal(run('google', 'gemini-3.6-flash', [{...miss, cacheReadTokens:-1}]).cacheReadTokens, null);   // reported but invalid
+  assert.equal(run('google', 'gemini-3.6-flash', [{outputTokens:5}]), null);                                // input is still required
 });
 
 test('Antigravity copies of one request keep one copy whole (smaller prompt), never a mix of per-field maxima',async t=>{
