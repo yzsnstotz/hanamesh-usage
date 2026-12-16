@@ -84,7 +84,7 @@ if(command==='mcp'||command==='mcp-ready') {
     } else if(command==='withdraw') {
       const deleted=await beginWithdrawal(r);result={consent:'withheld',localDeleted:true,remoteDeletion:deleted.state,...deleted};
     } else if(command==='bind-link') {
-      result=await refreshOnboarding(r,{link:true});
+      result=await refreshOnboarding(r,{link:true,reopen:true});
     } else if(command==='resend') {
       const id=process.argv[3];if(!/^[a-f0-9]{64}$/.test(id ?? ''))throw new Error('AGENT_FACT_INVALID');
       const row=(await r.store.rows()).find(row=>row.factId===id);

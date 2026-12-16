@@ -20,7 +20,7 @@ export async function status(r) {
   const code=!localEnabled?'CONSENT_WITHHELD':!runtimeReady?runtimeCode:(core.consent.state!=='granted'||core.consent.authorization!=='website')?(issue??'WEBSITE_CONSENT_REQUIRED'):!r.config.serverOrigin?'SERVER_ORIGIN_UNAVAILABLE':issue??(!catalog?'CATALOG_UNAVAILABLE':rows.some(row=>row.delivery?.state==='unconfirmed')?'UPLOAD_UNCONFIRMED':null);
   const unlink=withdrawal?.localUnlink;
   let unlinkMessage;
-  if(unlink?.state==='removed')unlinkMessage='本机设备凭据已清除。可在网站设备页查看设备和用量撤回状态。';
+  if(unlink?.state==='removed')unlinkMessage='本机设备凭据已清除。可在网站设备页查看设备和用量撤回状态。需要时可让助手重新绑定本机，解绑前的记录不会补传。';
   if(unlink?.state==='pending')unlinkMessage='本机采集已停止。正在完成用量撤回及本机凭据清除。';
   if(unlink?.state==='failed')unlinkMessage='本机采集已停止。设备凭据清除未完成，请查看具名原因。';
   const nextStep=unlinkMessage??(withdrawal?.state==='unconfirmed'?'本机已清除，尚未取得匹配代次的提交撤回屏障，当前保持关闭。':withdrawal?.state==='pending'?'已停止采集，远端删除等待完成；下次启动继续，完成前不能重新开启。':!localEnabled?'本机记录已关闭；原生禁用只停止执行，不代表已清理或远端撤回完成。':!runtimeReady?'运行环境尚未就绪；插件调用在本机暂存，就绪后处理。':(core.consent.state!=='granted'||core.consent.authorization!=='website')?`仅本机记录，尚未网站同意上传。${issue?'准备/核实未就绪：'+issue+'。':''}${onboarding?.state==='bound-pending-audit'?'设备已绑定，正在等待网站同意审计提交；不会上传或继续催绑定。':onboarding?.url?'请用bindingLink去网站注册/登录并一次同意绑定。':'绑定链接未就绪，请等待后台准备并查看具名原因。'}`:code?`上传未就绪：${code}；本机记录与已计分分别确认。`:sender?.bound===false?'请通过bindingLink去网站完成绑定。':catalog?.settings.countUnconfirmedCalls?'后台允许未知调用上报，成败仍为null；已上传不等于已计积分。':'收录且有可验证结果的记录按后台间隔上传；已上传不等于已计积分。');

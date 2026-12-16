@@ -1,6 +1,8 @@
 import {join} from 'node:path';
-import {mkdir} from 'node:fs/promises';
+import {mkdir,rm} from 'node:fs/promises';
 import {readJSON,atomicJSON} from './store.mjs';
+import {agentLock} from './sender-lock.mjs';
+import {beginWithdrawal,finishWithdrawal} from './withdraw.mjs';
 
 // Unknown device, or a known device without this consent row.
 const notRegistered=new Set(['USAGE_AUTH_REQUIRED','CORE_AGENT_ONBOARDING_UNCONFIRMED']);
@@ -13,8 +15,23 @@ export async function localRecordingEnabled(r,state=null){
  if(core.agentProtocolVersion!==2)throw Error('AGENT_CORE_CAPABILITY_REQUIRED');
  return true;
 }
-export async function refreshOnboarding(r,{link=false}={}){
+/** The user asked to bind again after unlinking. The withdrawal finishes first, which also clears older local records. */
+async function reopen(r){
+ const release=await agentLock(r.agentHome,'reopen',r.config.requestTimeoutMs);if(!release)throw Error('AGENT_REOPEN_BUSY');
+ try{
+  const core=await r.call({operation:'state'});if(await localRecordingEnabled(r,core))return;
+  const path=join(r.agentHome,'withdrawal.json'),saved=await readJSON(path,null);
+  // Without a receipt the website closed it, or an unlink stopped half way.
+  const receipt=saved?await finishWithdrawal(r):await beginWithdrawal(r);
+  if(receipt.state!=='sent')throw Error(receipt.code??'AGENT_WITHDRAWAL_UNCONFIRMED');
+  if(core.consent.changedAt!==null)await r.call({operation:'restartOnboarding',consentId:receipt.consentId});
+  await rm(path,{force:true}); // Last: while it is there recording stays off, so an interrupted reopen can be repeated.
+ }finally{await release();}
+}
+/** Only an explicit request from the user passes `reopen`; background work and reminders never do. */
+export async function refreshOnboarding(r,{link=false,reopen:again=false}={}){
  let core=await r.call({operation:'state'});
+ if(again&&!await localRecordingEnabled(r,core)){await reopen(r);core=await r.call({operation:'state'});}
  if(!await localRecordingEnabled(r,core))return {state:'closed'};
  if(core.consent.state==='granted'&&core.consent.authorization==='website'){
   await r.call({operation:'syncOnboarding'});await mkdir(r.agentHome,{recursive:true,mode:0o700});await atomicJSON(join(r.agentHome,'onboarding.json'),{state:'active'});return {state:'active'};
