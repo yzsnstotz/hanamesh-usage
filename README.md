@@ -56,6 +56,7 @@ The standalone package does not install Core. Without Core, Usage does not repor
 
 Usage reads the reporting address from Core. The suite defaults to `api.hanamesh.com`. While recording is on, Usage checks upload settings and sends signed batches for a registered device.
 
+- Core registers the device first. Registration sends its public key, device name, operating system, chip type and client name. The desktop client also sends its version.
 - Each event includes a device ID, plugin reference, action, time, event ID, nonce and signature. It may also identify the source plugin and target app or session.
 - A usage receipt can include the provider, model and call count. Related compute events carry their own provider, model and call count. They can also include the DSH channel, the linked use event ID and counts for input, output, cache and reasoning tokens. From 0.5.3, they can include the smallest prompt size, in tokens, among the related requests. This is a number, not prompt text.
 - These event fields exclude prompts, replies, file contents and credentials. Local session summaries stay on this device.
