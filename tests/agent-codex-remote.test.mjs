@@ -5,7 +5,7 @@ import {mkdir,writeFile,readdir,chmod,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
-const agentRoot=process.env.USAGE_TEST_ROOT?pathToFileURL(join(process.env.USAGE_TEST_ROOT,'lib/agent')+'/'):new URL('../src/agent/',import.meta.url),load=name=>import(new URL(name,agentRoot));
+const agentRoot=process.env.USAGE_TEST_ROOT?pathToFileURL(join(process.env.USAGE_TEST_ROOT,'lib/agent')+'/'):new URL('../lib/agent/',import.meta.url),load=name=>import(new URL(name,agentRoot));
 const {remotePlugins,observeCodex}=await load('codex-remote.mjs');const {projectHook}=await load('project.mjs');const {AgentStore}=await load('store.mjs');
 const id='plugin_connector_1p_95d3fixture',name='gmail';
 const installed={remote_plugin_id:id,name,installed:true,enabled:true};

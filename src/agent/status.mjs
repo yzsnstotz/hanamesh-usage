@@ -3,6 +3,7 @@ import {readJSON} from './store.mjs';
 import {localRecordingEnabled} from './onboarding.mjs';
 import {localPending} from './notice.mjs';
 import {hookTrust} from './trust.mjs';
+import {skillLogStatus} from './skill-log.mjs';
 
 export async function status(r) {
   const core=await r.call({operation:'state'});
@@ -26,6 +27,7 @@ export async function status(r) {
   return {runtime:{code:runtimeCode,recordingDuringPreparation:true,preparingCallsBackfilled:true,preparationStartedAt:preparation?.startedAt??null,preparationFinishedAt:preparation?.finishedAt??null,message:runtimeReady?'运行环境已就绪；准备期间的插件调用已在本机暂存并处理。':'运行环境尚未就绪；插件调用在本机暂存，就绪后处理。'},agentProtocolVersion:core.agentProtocolVersion??1,localCollection:{enabled:localEnabled,retentionDays:catalog?.settings.backfillWindowDays??null},pendingLocal:pending,onboarding:localEnabled?onboarding:{state:'closed'},bindingLink:runtimeReady&&localEnabled&&core.consent.authorization!=='website'&&sender?.bound!==true?(onboarding?.url??null):null,consent:core.consent,deviceId:core.deviceId,configuration:r.config,settings:catalog?.settings ?? null,
     remoteInstallations:{diagnostics:remoteInventory.diagnostics,nextStep:remoteInventory.diagnostics.length?'无法读取宿主的远程插件清单。':null},
     hookTrust:await hookTrust(r.host?.channel==='codex'?(r.env ?? {}):{}),
+    skillLog:await skillLogStatus(r),
     hooksObserved:rows.length>0,counts:{local:rows.length,unlisted:classified.filter(r=>r.listed===false).length,listingUnknown:classified.filter(r=>r.listed===null).length,ambiguous:rows.filter(r=>r.disposition==='ambiguous').length,unverified:rows.filter(r=>r.disposition==='unverified').length,sent:rows.filter(r=>['sent','duplicate'].includes(r.delivery?.state)).length,unconfirmed:rows.filter(r=>r.delivery?.state==='unconfirmed').length},
     records:classified.map(({factId,channel,pluginId,feature,success,observedSuccess,disposition,listed,delivery,remote})=>({factId,channel,pluginId,feature,success,observedSuccess,disposition,listed,delivery,...(remote?{remotePluginId:remote.remotePluginId,remotePluginName:remote.name}:{})})),sender,withdrawal,code,nextStep};
 }

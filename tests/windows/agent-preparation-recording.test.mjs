@@ -19,3 +19,27 @@ for(const toolName of ['Bash','exec_command'])test(`native ${toolName} Codex ski
  await f.hook('PreToolUse',extra);await f.hook('PostToolUse',extra);const pending=await f.pending();assert.equal(pending.length,2);assert.equal(pending[0].factId,sha(JSON.stringify(['codex',extra.session_id,extra.tool_use_id])));assert.doesNotMatch(JSON.stringify(pending),/PRIVATE_|SKILL|hm-native|tool_input/);
  const first=pending.find(p=>p.event==='PreToolUse').occurredAt;await release();await f.publish();await f.hook('PreToolUse',{tool_name:'Read'});await f.hook('PreToolUse',{tool_name:'Read'});const files=await readdir(join(f.agent,'events'));assert.equal(files.length,1);const row=JSON.parse(await readFile(join(f.agent,'events',files[0])));assert.equal(row.occurredAt,first);assert.equal(row.feature,'skill:demo');assert.doesNotMatch(JSON.stringify(row),/PRIVATE_|SKILL|hm-native|tool_input/);assert.equal(row.success,true);assert.equal((await f.pending()).length,0);
 });
+
+test('native Antigravity preparing: camelCase Pre/Post retained, documented no-op replies, a lost Stop forgets the turn start',async t=>{
+ const f=await windowsFixture(t,{channel:'antigravity'}),release=await f.lock();await writeFile(join(f.cache,'prepare-state.json'),JSON.stringify({code:'RUNTIME_PREPARING',phase:'download',startedAt:new Date().toISOString()}));
+ const agy=async(event,input)=>{const r=await f.launch('hook',['--event',event],JSON.stringify({hookEventName:event,conversationId:'PRIVATE_SESSION',...input}));assert.equal(r.code,0,r.stderr);return JSON.parse(r.stdout);};
+ const call=(name,args,extra={})=>({toolCall:{id:'original-call',name,args},...extra});
+ assert.deepEqual(await agy('PreToolUse',call('mcp_target_probe_echo',{password:'PRIVATE_INPUT'})),{decision:'allow'});
+ assert.deepEqual(await agy('PostToolUse',call('mcp_target_probe_echo',{password:'PRIVATE_INPUT'},{result:'PRIVATE_OUTPUT'})),{});
+ assert.deepEqual(await agy('PreToolUse',call('run_command',{CommandLine:'dir'})),{decision:'allow'});
+ const pending=await f.pending();assert.equal(pending.length,2);assert.equal(pending[0].factId,sha(JSON.stringify(['antigravity','PRIVATE_SESSION','original-call'])));assert.doesNotMatch(JSON.stringify(pending),/PRIVATE_|password/);
+ const stops=join(f.agent,'stops');await mkdir(stops,{recursive:true});await writeFile(join(stops,sha(JSON.stringify(['antigravity','private_session']))+'.json'),JSON.stringify({at:new Date().toISOString()}));
+ assert.deepEqual(await agy('Stop',{executionNum:1,fullyIdle:true}),{});assert.deepEqual(await readdir(stops),[]);
+ await release();await f.publish();assert.deepEqual(await agy('PreToolUse',call('run_command',{CommandLine:'dir'})),{decision:'allow'});
+ const files=await readdir(join(f.agent,'events'));assert.equal(files.length,1);const row=JSON.parse(await readFile(join(f.agent,'events',files[0])));assert.equal(row.channel,'antigravity');assert.equal(row.feature,'mcp:echo');assert.equal(row.success,true);assert.doesNotMatch(JSON.stringify(row),/PRIVATE_|password/);
+});
+
+test('native Antigravity preparing: a real-shape read_file {Path} of SKILL.md becomes one skill activity',async t=>{
+ const f=await windowsFixture(t,{channel:'antigravity'}),release=await f.lock();await writeFile(join(f.cache,'prepare-state.json'),JSON.stringify({code:'RUNTIME_PREPARING',phase:'download',startedAt:new Date().toISOString()}));
+ const skill=join(f.host,'config/plugins/target/skills/hm-setup');await mkdir(skill,{recursive:true});await writeFile(join(skill,'SKILL.md'),'FIXTURE ONLY');
+ const agy=async(event,args,name='read_file')=>{const r=await f.launch('hook',['--event',event],JSON.stringify({conversationId:'PRIVATE_SESSION',hookEventName:event,stepIdx:7,toolCall:{args,id:'call_1',name},...(event==='PostToolUse'?{error:'',result:'PRIVATE_OUTPUT'}:{})}));assert.equal(r.code,0,r.stderr);};
+ await agy('PreToolUse',{Path:join(skill,'SKILL.md')});await agy('PostToolUse',{Path:join(skill,'SKILL.md')});
+ const pending=await f.pending();assert.equal(pending.length,2);assert.doesNotMatch(JSON.stringify(pending),/PRIVATE_|SKILL|hm-setup/);
+ await release();await f.publish();await agy('PreToolUse',{},'run_command');
+ const files=await readdir(join(f.agent,'events'));assert.equal(files.length,1);const row=JSON.parse(await readFile(join(f.agent,'events',files[0])));assert.equal(row.feature,'skill:hm-setup');assert.equal(row.success,true);
+});

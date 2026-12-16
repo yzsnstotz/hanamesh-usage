@@ -30,6 +30,8 @@ function installCommands(plugin) {
     const source = market.startsWith('https://github.com/') ? market.slice('https://github.com/'.length) : market;
     return ['claude', '/plugin marketplace add ' + source, '/plugin install ' + id];
   }
+  // Antigravity install methods come from the catalog contract once Indexer publishes them; no command is guessed here.
+  if (plugin.channel !== 'codex') return [];
   const quoted = "'" + market.replaceAll("'", "'\\''") + "'";
   return ['codex plugin marketplace add ' + quoted, 'codex plugin add ' + id];
 }

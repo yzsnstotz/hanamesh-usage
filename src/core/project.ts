@@ -1,4 +1,4 @@
-import { sumComputeUsage, tokenCount, type ComputeUsage } from './compute.js';
+import { knownSum, sumComputeUsage, tokenCount, type ComputeUsage } from './compute.js';
 import type { Declaration, EventObservation, Observation, ResultState, SessionObservation } from './types.js';
 import { UsageError, missing, numberValue, object, sourceId, text } from './privacy.js';
 
@@ -61,6 +61,9 @@ export function computeForTerminal(session: SessionObservation, end: EventObserv
       cacheReadTokens:tokenCount(value.cacheReadTokens), cacheWriteTokens:tokenCount(value.cacheWriteTokens),
       cacheWrite5mTokens:null, cacheWrite1hTokens:null, reasoningTokens:tokenCount(value.reasoningTokens),
       totalTokens:tokenCount(value.totalTokens),
+      // DSH TokenUsage is normalized per upstream provider into disjoint counts, "billed input = sum of the three"
+      // (@deepseek-ai/dsh-llm lib/types/types.d.ts TokenUsage); an unreported field leaves the prompt unknown.
+      promptTokens:knownSum(tokenCount(value.inputTokens), tokenCount(value.cacheReadTokens), tokenCount(value.cacheWriteTokens)),
     };
   });
   return sumComputeUsage(calls);

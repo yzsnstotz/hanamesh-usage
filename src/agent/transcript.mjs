@@ -1,7 +1,11 @@
 import {constants} from 'node:fs';
 import {open, realpath, readdir} from 'node:fs/promises';
 import {basename, dirname, isAbsolute, join, relative, sep} from 'node:path';
-import {computeKey, computeRouteId, computeTokenTotal, sumComputeUsage, tokenCount} from '../core/compute.js';
+import {computeKey, computeRouteId, computeTokenTotal, sumComputeUsage, tokenCount, knownSum} from '../core/compute.js';
+import {readAntigravityTurns} from './antigravity.mjs';
+
+/** One id per skill, turn and plugin, so a named skill and a later read of the same skill are one use. */
+export const skillFactId = (channel, turnKey, owner, feature) => computeKey('skill', channel, turnKey, owner, feature);
 
 const sessionPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const codexFilename = /^rollout-.+-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.jsonl$/i;
@@ -13,6 +17,7 @@ export function transcriptLocator(payload, channel) {
   const path = payload.transcript_path;
   const session = payload.session_id.toLowerCase();
   const sessionKey = computeKey(channel, session);
+  if (channel === 'antigravity') return { sessionKey, path:null };
   if (channel === 'claude') {
     return typeof path === 'string' && isAbsolute(path) && basename(path).toLowerCase() === session + '.jsonl'
       ? { sessionKey, path } : null;
@@ -22,6 +27,16 @@ export function transcriptLocator(payload, channel) {
   if (path == null || path === '') return { sessionKey, turnKey, path: null };
   return typeof path === 'string' && isAbsolute(path) && codexFilename.exec(basename(path))?.[1].toLowerCase() === session
     ? { sessionKey, turnKey, path } : null;
+}
+
+/** SessionStart names the journal before any turn exists. */
+export function sessionLocator(payload, channel) {
+  if (channel !== 'claude' && channel !== 'codex') return null;
+  const {session_id:id, transcript_path:path} = payload;
+  if (typeof id !== 'string' || !sessionPattern.test(id) || typeof path !== 'string' || !isAbsolute(path)) return null;
+  const session = id.toLowerCase(), name = basename(path);
+  return (channel === 'claude' ? name.slice(0, -6).toLowerCase() : codexFilename.exec(name)?.[1].toLowerCase()) === session
+    ? {sessionKey:computeKey(channel, session), path} : null;
 }
 
 async function locateRollout(root, sessionKey, depth = 0) {
@@ -36,7 +51,7 @@ async function locateRollout(root, sessionKey, depth = 0) {
   return matches;
 }
 
-async function transcriptFile(home, channel, locator) {
+export async function transcriptFile(home, channel, locator) {
   const folder = channel === 'claude' ? 'projects' : 'sessions';
   const root = join(await realpath(home),folder);
   if (await realpath(root) !== root) return null;
@@ -58,11 +73,12 @@ async function transcriptFile(home, channel, locator) {
 }
 
 /** A fixed-size snapshot; incomplete trailing lines can be read in the next sender round. */
-async function* jsonl(file) {
+export async function* journalLines(file) {
   const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const entry = await handle.stat();
-    if (!entry.isFile() || !entry.size || entry.size > maxFileBytes) return;
+    if (!entry.isFile() || !entry.size) return;
+    if (entry.size > maxFileBytes) throw Error('AGENT_TRANSCRIPT_TOO_LARGE');
     let pending = Buffer.alloc(0);
     for await (const chunk of handle.createReadStream({end:entry.size - 1, autoClose:false})) {
       const bytes = pending.length ? Buffer.concat([pending, chunk]) : chunk;
@@ -92,6 +108,10 @@ function claudeCall(message) {
     provider:'anthropic', model:message.model, inputTokens:tokenCount(usage.input_tokens),
     outputTokens:tokenCount(usage.output_tokens), cacheWriteTokens, cacheReadTokens:tokenCount(usage.cache_read_input_tokens),
     cacheWrite5mTokens:splitKnown ? minutes : null, cacheWrite1hTokens:splitKnown ? hours : null, reasoningTokens:null,
+    // Anthropic: "A request's prompt length counts all of its input tokens, including cache reads and cache writes"
+    // = input_tokens + cache_read_input_tokens + cache_creation_input_tokens
+    // (https://docs.claude.com/en/docs/build-with-claude/prompt-caching#tracking-cache-performance).
+    promptTokens:knownSum(usage.input_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens),
   };
 }
 
@@ -129,6 +149,10 @@ async function readClaude(lines, sessionKey, wanted, stoppedAt) {
     }
     // The tool edge cancels the previous answer candidate. Only a subsequent
     // assistant record can finalize the plugin-bearing reply.
+    if (typeof entry.attributionSkill === 'string') {
+      const id = skillFactId('claude', turn.key, entry.attributionSkill, `skill:${entry.attributionSkill.split(':')[1]}`);
+      if (wanted.has(id)) turn.facts.add(id);
+    }
     if (tool) turn.answerAt = null;
     if (typeof message.id !== 'string' || !message.id || typeof entry.requestId !== 'string' || !entry.requestId) continue;
     const call = claudeCall(message);
@@ -158,6 +182,9 @@ function codexCall(usage, provider, model) {
     reasoningTokens:reasoning !== null && reasoning <= outputTokens ? reasoning : null,
     cacheWriteTokens:tokenCount(usage.cache_write_input_tokens), cacheWrite5mTokens:null, cacheWrite1hTokens:null,
     totalTokens:tokenCount(usage.total_tokens),
+    // OpenAI: input_tokens already includes input_tokens_details.cached_tokens and there is no billed cache write, so the
+    // prompt length is input_tokens itself (https://platform.openai.com/docs/guides/prompt-caching#requirements).
+    promptTokens:input,
   };
 }
 
@@ -200,16 +227,19 @@ async function readCodex(lines, sessionKey, wanted) {
   return turns;
 }
 
+export const unreadableJournal = error => error instanceof SyntaxError
+  || ['ENOENT','ENOTDIR','EACCES','EPERM','ELOOP','AGENT_TRANSCRIPT_LINE_TOO_LONG','AGENT_TRANSCRIPT_TOO_LARGE'].includes(error?.code ?? error?.message);
+
 /** Reads the native journal only inside its channel's home, and returns an allowlisted projection. */
 export async function readComputeTurns(home, channel, locator, wanted, stoppedAt) {
   try {
+    if (channel === 'antigravity') return await readAntigravityTurns(home, locator, wanted);
     const path = await transcriptFile(home, channel, locator);
     if (!path) return [];
-    const lines = jsonl(path);
+    const lines = journalLines(path);
     return await (channel === 'claude' ? readClaude(lines, locator.sessionKey, wanted, stoppedAt) : readCodex(lines, locator.sessionKey, wanted));
   } catch (error) {
-    if (['ENOENT','ENOTDIR','EACCES','EPERM','ELOOP','AGENT_TRANSCRIPT_LINE_TOO_LONG'].includes(error?.code ?? error?.message)
-      || error instanceof SyntaxError) return [];
+    if (unreadableJournal(error)) return [];
     throw Error('AGENT_TRANSCRIPT_READ_FAILED');
   }
 }

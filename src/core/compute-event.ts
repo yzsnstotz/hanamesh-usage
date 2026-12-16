@@ -15,10 +15,12 @@ export interface UsageCompute {
   cacheReadTokens:Measurement;
   outputTokens:Measurement;
   reasoningTokens:Measurement;
+  /** C-USAGE 0.38: smallest single-request prompt length of the event's requests; omitted when unknown. */
+  promptTokens?:Measurement;
 }
 const selfReported = {level:'self-reported',scheme:null,ref:null,receipt:null} as const;
 type Context = {channel:'dsh'} | {
-  channel:'claude'|'codex'; feature:string; success:boolean|null; remotePluginId?:string; remotePluginName?:string;
+  channel:'claude'|'codex'|'antigravity'; feature:string; success:boolean|null; remotePluginId?:string; remotePluginName?:string;
 };
 export type ComputeEvent = Context & {
   deviceId:string; hanaRef:string; action:'compute'; occurredAt:string; eventId:string; nonce:string;
@@ -37,9 +39,9 @@ export function validUsageCompute(value:unknown): value is UsageCompute {
     || !computeRouteId(value.provider,64) || !computeRouteId(value.model,128)
     || !baseFields.every(field => Object.hasOwn(value,field))) return false;
   const withTtl = extraFields.some(field => Object.hasOwn(value,field));
-  const fields = withTtl ? [...baseFields,...extraFields] : baseFields;
+  const fields = [...baseFields,...(withTtl ? extraFields : []),...(Object.hasOwn(value,'promptTokens') ? ['promptTokens'] : [])];
   if (Object.keys(value).length !== fields.length) return false;
-  for (const key of ['calls',...computeTokenFields]) {
+  for (const key of ['calls',...computeTokenFields,'promptTokens']) {
     if (!fields.includes(key)) continue;
     const field = value[key];
     if (!isObject(field) || Object.keys(field).length !== 2
@@ -74,6 +76,7 @@ export function computeEventForTurn(use: Context & {deviceId:string;hanaRef:stri
     ...(cacheWrite5mTokens !== null && cacheWrite1hTokens !== null
       ? {cacheWrite5mTokens:measurement(cacheWrite5mTokens),cacheWrite1hTokens:measurement(cacheWrite1hTokens)} : {}),
     cacheReadTokens:measurement(cacheReadTokens), outputTokens:measurement(outputTokens), reasoningTokens:measurement(reasoningTokens),
+    ...(typeof usage.promptTokens === 'number' ? {promptTokens:measurement(usage.promptTokens)} : {}),
   };
   if (!validUsageCompute(compute) || computeTokensForCap(compute) > maxComputeTokensPerEvent || !uuid.test(eventId)
     || use.eventId === eventId || (channel !== 'dsh' && !generation)) throw new UsageError('INVALID_COMPUTE_USAGE');
@@ -100,6 +103,7 @@ export function computeSigningJSON(event: ComputeEvent): string {
       cacheWrite1hTokens:compute.cacheWrite1hTokens && measured(compute.cacheWrite1hTokens),
       cacheReadTokens:measured(compute.cacheReadTokens), outputTokens:measured(compute.outputTokens),
       reasoningTokens:measured(compute.reasoningTokens),
+      promptTokens:compute.promptTokens && measured(compute.promptTokens),
     },
     evidence:selfReported,
   });

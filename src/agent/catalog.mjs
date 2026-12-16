@@ -1,13 +1,18 @@
 const token=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value);
+const knownChannels=new Set(['claude','codex','antigravity']);
 export function validateCatalog(value) {
   if(value?.schemaVersion!==1||value.eventProtocol!=='hm-agent-v1'||!Array.isArray(value.plugins)||new Date(value.generatedAt).toISOString()!==value.generatedAt)throw new Error('AGENT_CATALOG_INVALID');
   const s=value.settings;
   if(!s||typeof s.countUnconfirmedCalls!=='boolean'||!['uploadIntervalMs','catalogRefreshMs'].every(key=>Number.isSafeInteger(s[key])&&s[key]>0&&s[key]<=2147483647)||!Number.isSafeInteger(s.backfillWindowDays)||s.backfillWindowDays<0)throw new Error('AGENT_SETTINGS_INVALID');
+  const plugins=[];
   for(const p of value.plugins) {
-    if(!['claude','codex'].includes(p.channel)||typeof p.hanaRef!=='string')throw Error('AGENT_CATALOG_INVALID');
+    if(!p||typeof p!=='object'||Array.isArray(p)||typeof p.channel!=='string'||!p.channel)throw Error('AGENT_CATALOG_INVALID');
+    if(!knownChannels.has(p.channel))continue;
+    plugins.push(p);
+    if(typeof p.hanaRef!=='string')throw Error('AGENT_CATALOG_INVALID');
     const remoteId=p.remotePluginId;
     if(remoteId!==undefined){if(typeof remoteId!=='string'||!remoteId)throw Error('AGENT_CATALOG_INVALID');continue;}
     if(!token(p.pluginName)||!token(p.marketplace)||p.pluginId!==`${p.pluginName}@${p.marketplace}`||!/^\w[\w.-]*\/\w[\w.-]*$/.test(p.githubRepo)||!Array.isArray(p.mcpServers)||!p.mcpServers.every(token)||!Array.isArray(p.skills)||!p.skills.every(token))throw Error('AGENT_CATALOG_INVALID');
   }
-  return value;
+  return plugins.length===value.plugins.length?value:{...value,plugins};
 }

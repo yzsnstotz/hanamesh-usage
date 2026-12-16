@@ -4,10 +4,10 @@ import {readJSON} from './store.mjs';
 import {remotePlugins} from './codex-remote.mjs';
 
 const safeName = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value);
-async function describe(pluginId,root) {
+async function describe(pluginId,root,mcpFile='.mcp.json') {
   const [pluginName,marketplace]=pluginId.split('@');
   if(!safeName(pluginName)||!safeName(marketplace))throw new Error('AGENT_INVENTORY_INVALID');
-  const mcp=await readJSON(join(root,'.mcp.json'),{});
+  const mcp=await readJSON(join(root,mcpFile),{});
   let skills=[];try{skills=(await readdir(join(root,'skills'),{withFileTypes:true})).filter(item=>item.isDirectory()&&safeName(item.name)).map(item=>item.name);}catch(error){if(error.code!=='ENOENT')throw error;}
   return {pluginId,pluginName,marketplace,root:resolve(root),mcpServers:Object.keys(mcp.mcpServers ?? mcp).filter(safeName),skills};
 }
@@ -37,6 +37,14 @@ export async function installedPlugins(channel,hostHome,options={}) {
     }
     const remote=await remotePlugins(hostHome,options.remote);result.push(...remote.plugins);
     options.diagnostics?.push(...remote.diagnostics);
+  } else if(channel==='antigravity') {
+    // `agy plugin install` writes one directory per plugin and the enable flag to config/config.json (agy 1.5.30).
+    const settings=await readJSON(join(hostHome,'config/config.json'),{});
+    let rows;try{rows=await readdir(join(hostHome,'config/plugins'),{withFileTypes:true});}catch(error){if(error.code==='ENOENT')rows=[];else throw error;}
+    for(const row of rows) {
+      if(!row.isDirectory()||!safeName(row.name)||settings.plugins?.[row.name]?.enabled===false)continue;
+      result.push(await describe(`${row.name}@antigravity`,join(hostHome,'config/plugins',row.name),'mcp_config.json'));
+    }
   } else throw new Error('AGENT_CHANNEL_REQUIRED');
   // Deduplicate identical install rows, retain different roots as ambiguity.
   return [...new Map(result.map(row=>[`${row.pluginId}:${row.root}`,row])).values()];

@@ -6,6 +6,10 @@ my $json=JSON::PP->new->utf8->canonical;
 my $action=shift(@ARGV)//''; my $plugin=abs_path(dirname(__FILE__).'/..');
 my $shared=$ENV{HANAMESH_SHARED_HOME}//(($ENV{HOME}//'').'/.hanamesh-shared');
 sub fail { die "$_[0]\n"; }
+sub host_channel {return $ENV{HANAMESH_AGENT_CHANNEL}//($plugin=~m{/\.gemini/config/plugins/}?'antigravity':($plugin=~m{/\.codex/plugins/cache/}||($ENV{CODEX_HOME}&&index($plugin,$ENV{CODEX_HOME}.'/')==0))?'codex':'claude');}
+# Antigravity hooks send camelCase fields with one toolCall (https://antigravity.google/docs/hooks/).
+sub native_payload {my($p)=@_;return $p unless host_channel() eq 'antigravity'&&ref($p) eq 'HASH';my $c=ref($p->{toolCall}) eq 'HASH'?$p->{toolCall}:{};my $failed=defined($p->{error})&&(ref($p->{error})||$p->{error} ne '');
+ return {hook_event_name=>$p->{hookEventName},session_id=>$p->{conversationId},tool_call_id=>$c->{id},tool_name=>$c->{name},tool_input=>ref($c->{args}) eq 'HASH'?$c->{args}:{},(($p->{hookEventName}//'') eq 'PostToolUse'?(tool_response=>{failed=>$failed?JSON::PP::true:JSON::PP::false,completed=>($failed||exists($p->{result}))?JSON::PP::true:JSON::PP::false}):())};}
 fail('HANAMESH_NODE_RUNTIME_HOME_INVALID') unless $shared=~m{^/};
 my ($os,undef,undef,undef,$machine)=POSIX::uname();
 fail('HANAMESH_NODE_PLATFORM_UNSUPPORTED') unless ($os eq 'Darwin'||$os eq 'Linux')&&($machine eq 'arm64'||$machine eq 'aarch64'||$machine eq 'x86_64');
@@ -51,17 +55,25 @@ if(ready()){
 sub retain_preparing_hook {
  return unless $action eq 'hook'&&grep {$ARGV[$_] eq '--event'&&($ARGV[$_+1]//'')=~/^(?:PreToolUse|PostToolUse|PostToolUseFailure)$/} 0..$#ARGV;
  my $home=$ENV{HANAMESH_AGENT_HOME}//"$shared/agent/usage";return if -e "$home/withdrawal.json";
- my $raw;{local $/;$raw=<STDIN>;}my $p=eval{$json->decode($raw//'' )};return unless ref($p) eq 'HASH';
+ my $raw;{local $/;$raw=<STDIN>;}my $p=native_payload(eval{$json->decode($raw//'' )});return unless ref($p) eq 'HASH';
  my $event=$p->{hook_event_name}//'';my $call=$p->{tool_use_id}//$p->{tool_call_id};my $session=$p->{session_id};my $name=$p->{tool_name}//'';
  return unless $event=~/^(PreToolUse|PostToolUse|PostToolUseFailure)$/&&defined($call)&&!ref($call)&&length($call)&&defined($session)&&!ref($session)&&length($session);
- my $channel=$ENV{HANAMESH_AGENT_CHANNEL}//(($plugin=~m{/\.codex/plugins/cache/}||($ENV{CODEX_HOME}&&index($plugin,$ENV{CODEX_HOME}.'/')==0))?'codex':'claude');
+ my $channel=host_channel();
  my $input=ref($p->{tool_input}) eq 'HASH'?$p->{tool_input}:{};my %selector;
- if($name=~/^mcp__[A-Za-z0-9_]+$/){}
+ if($channel eq 'antigravity'){
+  if($name=~/^mcp_[A-Za-z0-9_-]+$/){}
+  elsif($name eq 'call_mcp_tool'&&defined($input->{ServerName})&&!ref($input->{ServerName})&&$input->{ServerName}=~/^[A-Za-z0-9_.-]+$/&&defined($input->{ToolName})&&!ref($input->{ToolName})&&$input->{ToolName}=~/^[A-Za-z0-9_.:-]+$/){$selector{mcpServer}=$input->{ServerName};$selector{mcpTool}=$input->{ToolName};}
+  # agy 1.5.30 reads SKILL.md with read_file {Path} (AGT1 real-machine log); view_file {AbsolutePath} is the other reader.
+  elsif($name=~/^(?:read_file|view_file)$/){my $path=$input->{$name eq 'read_file'?'Path':'AbsolutePath'};return unless defined($path)&&!ref($path)&&$path=~/\/SKILL\.md$/;$selector{skillPathHash}=sha256_hex(encode('UTF-8',$path));}
+  else{return;}
+ }
+ elsif($name=~/^mcp__[A-Za-z0-9_]+$/){}
  elsif($name eq 'Skill'&&defined($input->{skill})&&!ref($input->{skill})&&$input->{skill}=~/^[A-Za-z0-9_.:@-]+$/){$selector{skill}=$input->{skill};}
  elsif($channel eq 'codex'&&$name=~/^(?:Bash|(?:functions\.)?exec_command)$/){my $cmd=$input->{command}//$input->{cmd}//'';return if ref($cmd);if($cmd=~/^\s*cat (?:"([^"\n]+\/SKILL\.md)"|'([^'\n]+\/SKILL\.md)'|([^\s]+\/SKILL\.md))\s*$/){$selector{skillPathHash}=sha256_hex(encode('UTF-8',$1//$2//$3));}else{return;}}
  else{return;}
  my $success=undef;my $response=$p->{tool_response};
  if($event eq 'PostToolUseFailure'){$success=JSON::PP::false;}
+ elsif($channel eq 'antigravity'){$success=$response->{completed}?($response->{failed}?JSON::PP::false:JSON::PP::true):undef if $event eq 'PostToolUse'&&ref($response) eq 'HASH';}
  elsif($event eq 'PostToolUse'&&ref($response) eq 'HASH'){
   if(defined($response->{error})){$success=JSON::PP::false;}
   elsif(exists($response->{isError})||exists($response->{is_error})){my $v=$response->{isError}//$response->{is_error};$success=$v?JSON::PP::false:JSON::PP::true if JSON::PP::is_bool($v);}
@@ -74,11 +86,14 @@ sub retain_preparing_hook {
 }
 retain_preparing_hook();
 my $is_session=$action eq 'hook'&&grep {$ARGV[$_] eq '--event'&&($ARGV[$_+1]//'') eq 'SessionStart'} 0..$#ARGV;
-my $session;
+my $session;my $agy_conversation;
+# Antigravity Stop while Node is not ready: the turn boundary cannot be recorded, so the next turn's start becomes unknown.
+# The boundary key lower-cases the id like Node's transcriptLocator.
+if($action eq 'hook'&&host_channel() eq 'antigravity'&&grep {$ARGV[$_] eq '--event'&&($ARGV[$_+1]//'') eq 'Stop'} 0..$#ARGV){my $raw;{local $/;$raw=<STDIN>;}my $v=native_payload(eval{$json->decode($raw//'')});$agy_conversation=$v->{session_id} if ref($v) eq 'HASH';}
 if($is_session){
  # Only SessionStart control metadata, never a tool hook payload. Retain only a digest.
  my $selector=IO::Select->new(\*STDIN);my $raw='';my $limit=time()+0.10;
- while(length($raw)<65536&&time()<$limit&&$selector->can_read(0.01)){my $n=sysread(STDIN,my $chunk,4096);last unless $n;$raw.=$chunk;my $v=eval{$json->decode($raw)};if(ref($v) eq 'HASH'){if(defined($v->{session_id})&&!ref($v->{session_id})&&length($v->{session_id})>0&&length($v->{session_id})<=1024){my $channel=$ENV{HANAMESH_AGENT_CHANNEL}//(($plugin=~m{/\.codex/plugins/cache/}||($ENV{CODEX_HOME}&&index($plugin,$ENV{CODEX_HOME}.'/')==0))?'codex':'claude');$session=sha256_hex(encode('UTF-8',$channel.'|'.$v->{session_id}));}last;}}
+ while(length($raw)<65536&&time()<$limit&&$selector->can_read(0.01)){my $n=sysread(STDIN,my $chunk,4096);last unless $n;$raw.=$chunk;my $v=native_payload(eval{$json->decode($raw)});if(ref($v) eq 'HASH'){if(defined($v->{session_id})&&!ref($v->{session_id})&&length($v->{session_id})>0&&length($v->{session_id})<=1024){my $channel=host_channel();$agy_conversation=$v->{session_id} if $channel eq 'antigravity';$session=sha256_hex(encode('UTF-8',$channel.'|'.$v->{session_id}));}last;}}
 }
 safe_paths();make_path("$cache/bin","$cache/sessions",{mode=>0700});safe_paths();
 my $new_session=0;my $first_session=0;
@@ -129,6 +144,11 @@ if(flock($lock,LOCK_EX|LOCK_NB)){
 # Closing the parent reference leaves the forked producer's OS lock held; never LOCK_UN across fork.
 close $lock;
 sub emit_notice {my $s=public_state();print $json->encode({systemMessage=>$s->{runtime}{message}})."\n";}
+if($action eq 'hook'&&host_channel() eq 'antigravity'){
+ if(defined($agy_conversation)&&!ref($agy_conversation)&&length($agy_conversation)){my $home=$ENV{HANAMESH_AGENT_HOME}//"$shared/agent/usage";unlink("$home/stops/".sha256_hex($json->encode(['antigravity',lc($agy_conversation)])).'.json');}
+ # Documented no-op replies (https://antigravity.google/docs/hooks/): PreToolUse requires a decision; others return {}. No preparation notice enters the conversation.
+ my $pre=grep {$ARGV[$_] eq '--event'&&($ARGV[$_+1]//'') eq 'PreToolUse'} 0..$#ARGV;print $json->encode($pre?{decision=>'allow'}:{})."\n";exit 0;
+}
 if($action eq 'hook'){emit_notice() if $is_session&&($new_session||!defined($session));exit 0;}
 if($action eq 'mcp'||$action eq 'mcp-ready'){
  my $initialized=0;my $selector=IO::Select->new(\*STDIN);my $line='';

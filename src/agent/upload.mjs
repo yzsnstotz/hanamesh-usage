@@ -5,6 +5,7 @@ import {atomicJSON,readJSON} from './store.mjs';
 import {requestJSON} from './runtime.mjs';
 import {refreshAgentCatalog} from './remote-catalog.mjs';
 import {collectAgentCompute} from './compute.mjs';
+import {collectSkillUse, pruneSessions} from './skill-log.mjs';
 
 export async function uploadOnce(r,{now=Date.now(),request=(origin,path,init)=>requestJSON(origin,path,init,r.config.requestTimeoutMs)}={}) {
   let state=await r.call({operation:'state'});
@@ -16,6 +17,8 @@ export async function uploadOnce(r,{now=Date.now(),request=(origin,path,init)=>r
   await mkdir(r.agentHome,{recursive:true,mode:0o700});
   await atomicJSON(join(r.agentHome,'catalog.json'),catalog);
   await r.store.prune(catalog.settings,now);
+  await pruneSessions(r,now-catalog.settings.backfillWindowDays*86400000);
+  await collectSkillUse(r,state.consent.changedAt);
   const pending=await r.store.pending(catalog,now),eligible=await r.store.eligible(catalog,now);
   if(eligible.length===0 && !(await r.store.computeRows()).some(turn=>turn.events.some(row=>!row.delivery)))return {state:'idle',code:null,settings:catalog.settings};
   await r.call({operation:'register'});

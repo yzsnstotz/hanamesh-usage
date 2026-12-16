@@ -6,8 +6,9 @@ export const computeTokenFields = [
 ] as const;
 type TokenField = typeof computeTokenFields[number];
 export type ComputeTokens = Record<TokenField, number | null>;
-export type ComputeUsage = ComputeTokens & { provider: string; model: string; calls: number; totalTokens?: number | null };
-export type ComputeChannel = 'dsh' | 'claude' | 'codex';
+/** `promptTokens` is a property of one request, not a bucket: it is never divided across plugins or summed. */
+export type ComputeUsage = ComputeTokens & { provider: string; model: string; calls: number; totalTokens?: number | null; promptTokens?: number | null };
+export type ComputeChannel = 'dsh' | 'claude' | 'codex' | 'antigravity';
 
 const routeToken = /^[A-Za-z0-9][A-Za-z0-9_.:@+-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.:@+-]*)*$/;
 const providerToken = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
@@ -46,7 +47,28 @@ export function sumComputeUsage(calls: readonly ComputeUsage[]): ComputeUsage | 
     exactTotal = exactTotal === null || value === null ? null : tokenCount(exactTotal + value);
   }
   total.totalTokens = exactTotal;
+  total.promptTokens = minimumPromptTokens(calls);
   return total.inputTokens === null || total.outputTokens === null ? null : total;
+}
+
+/** Sum of known parts, or null when any part is unreported (never filled with zero). */
+export function knownSum(...parts: (number | null | undefined)[]): number | null {
+  let sum = 0;
+  for (const part of parts) { const value = tokenCount(part); if (value === null) return null; sum += value; }
+  return tokenCount(sum);
+}
+
+/** Orchestration 12-13 (never over-count): the smallest single-request prompt among the event's requests, so a long-context
+ * tier applies only when every counted request crossed it. Each channel reader sets one request's `promptTokens` in its
+ * provider's native definition; unknown for any request means the event omits it. */
+function minimumPromptTokens(calls: readonly ComputeUsage[]): number | null {
+  let minimum: number | null = null;
+  for (const call of calls) {
+    const value = tokenCount(call.promptTokens);
+    if (value === null) return null;
+    minimum = minimum === null ? value : Math.min(minimum, value);
+  }
+  return minimum;
 }
 
 /** Integer shares conserve tokens. A stable plugin order decides indivisible remainders. */
