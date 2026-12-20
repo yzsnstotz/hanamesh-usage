@@ -41,7 +41,10 @@ export function projectHook(payload,channel,installed,now=Date.now()) {
   if (typeof name !== 'string') return null;
   const input = payload.tool_input ?? {};
   const candidates = [];
-  const add = (plugin,feature) => {if(token(feature)) candidates.push({pluginId:plugin.pluginId,feature,...(plugin.remote?{remote:plugin.remote}:{})});};
+  const add = (plugin,feature) => {
+    if(token(feature)) candidates.push({pluginId:plugin.pluginId,feature,...(plugin.remote?{remote:plugin.remote}:{}),
+      ...(channel==='antigravity'&&plugin.githubOwnerKey?{githubOwnerKey:plugin.githubOwnerKey}:{})});
+  };
   const matchMcp = tool => {
     for(const plugin of installed) for(const server of plugin.mcpServers) {
       // Antigravity namespaces a plugin server as <plugin>_<server>; eager tools are mcp_<server>_<tool>.
@@ -71,7 +74,7 @@ export function projectHook(payload,channel,installed,now=Date.now()) {
       if(canonicalSkillPath(read) === canonicalSkillPath(`${plugin.root}/skills/${skill}/SKILL.md`)) add(plugin,`skill:${skill}`);
     }
   }
-  const unique = [...new Map(candidates.map(row=>[JSON.stringify([row.remote?.remotePluginId??row.pluginId,row.feature]),row])).values()];
+  const unique = [...new Map(candidates.map(row=>[JSON.stringify([row.remote?.remotePluginId??row.pluginId,row.githubOwnerKey,row.feature]),row])).values()];
   if(unique.length === 0) return null;
   // More than one installed owner or more than one feature is deliberately not scored.
   const identity=hookCallIdentity(payload,channel,now);if(!identity)return null;

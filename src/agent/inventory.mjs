@@ -1,7 +1,29 @@
-import {readFile,readdir} from 'node:fs/promises';
+import {readFile,readdir,lstat} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {readJSON} from './store.mjs';
 import {remotePlugins} from './codex-remote.mjs';
+import {githubOwnerKey} from './catalog.mjs';
+
+// Native multi-host manifest takes precedence (https://antigravity.google/docs/build-plugins/).
+async function antigravityOwner(root) {
+  for(const dir of ['.antigravity-plugin','','.claude-plugin']) {
+    try {
+      if(dir&&!(await lstat(join(root,dir))).isDirectory())continue;
+      const path=join(root,dir,'plugin.json');
+      if(!(await lstat(path)).isFile())return;
+      const repository=(await readJSON(path,null))?.repository;
+      const url=typeof repository==='string'?repository:repository?.url;
+      if(typeof url!=='string')return;
+      const source=url.trim();
+      const match=/^(?:(?:git\+)?(?:https?|git|ssh):\/\/(?:git@)?github\.com\/|git@github\.com:)([a-z0-9][a-z0-9-]*)\/([\w.-]+)(?:[/?#]|$)/i.exec(source)
+        ?? /^(?:github:)?([a-z0-9][a-z0-9-]*)\/([\w.-]+)(?:#.*)?$/i.exec(source);
+      if(match&&match[2]!=='.'&&match[2]!=='..')return githubOwnerKey(match[1]);
+      return;
+    } catch(error) {
+      if(error.code!=='ENOENT')return; // Optional metadata must not disable unrelated plugins.
+    }
+  }
+}
 
 const safeName = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value);
 async function describe(pluginId,root,mcpFile='.mcp.json') {
@@ -43,7 +65,10 @@ export async function installedPlugins(channel,hostHome,options={}) {
     let rows;try{rows=await readdir(join(hostHome,'config/plugins'),{withFileTypes:true});}catch(error){if(error.code==='ENOENT')rows=[];else throw error;}
     for(const row of rows) {
       if(!row.isDirectory()||!safeName(row.name)||settings.plugins?.[row.name]?.enabled===false)continue;
-      result.push(await describe(`${row.name}@antigravity`,join(hostHome,'config/plugins',row.name),'mcp_config.json'));
+      const plugin=await describe(`${row.name}@antigravity`,join(hostHome,'config/plugins',row.name),'mcp_config.json');
+      const key=await antigravityOwner(plugin.root);
+      if(key)plugin.githubOwnerKey=key;
+      result.push(plugin);
     }
   } else throw new Error('AGENT_CHANNEL_REQUIRED');
   // Deduplicate identical install rows, retain different roots as ambiguity.

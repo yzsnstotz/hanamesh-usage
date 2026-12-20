@@ -1,6 +1,7 @@
 import {mkdir,readFile,readdir,open,rm,rename} from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {matchesCatalog} from './catalog.mjs';
 import {agentLock} from './sender-lock.mjs';
 
 export async function readJSON(path,fallback) {
@@ -32,6 +33,10 @@ export class AgentStore {
     if(row!==null){
     if(!row||row.factId!==identity.factId||row.channel!==identity.channel)throw Error('AGENT_FACT_INVALID');
     value={factId:row.factId,channel:row.channel,occurredAt:row.occurredAt,disposition:row.disposition,pluginId:row.pluginId,feature:row.feature,success:row.success};
+    if(row.channel==='antigravity'&&row.githubOwnerKey!==undefined){
+      if(typeof row.githubOwnerKey!=='string'||!/^[a-f0-9]{64}$/.test(row.githubOwnerKey))throw Error('AGENT_FACT_INVALID');
+      value.githubOwnerKey=row.githubOwnerKey;
+    }
     if(row.remote){
       const v=row.remote;if(typeof v.remotePluginId!=='string'||!v.remotePluginId||typeof v.name!=='string'||!v.name)throw Error('AGENT_FACT_INVALID');
       value.remote={remotePluginId:v.remotePluginId,name:v.name};
@@ -47,6 +52,7 @@ export class AgentStore {
       }
       if(existing.channel!==identity.channel
         || (existing.remote ? existing.remote.remotePluginId!==value.remote?.remotePluginId : existing.pluginId!==value.pluginId)
+        || (existing.githubOwnerKey&&value.githubOwnerKey&&existing.githubOwnerKey!==value.githubOwnerKey)
         || existing.feature!==value.feature) return 'duplicate';
       const next=transcript && existing.disposition!=='ambiguous' && !existing.transcript
         ? {...existing,transcript} : existing;
@@ -59,6 +65,7 @@ export class AgentStore {
         if(typeof existing.observedSuccess==='boolean')return 'duplicate';
         await atomicJSON(path,{...next,observedSuccess:outcome});return 'observed';
       }
+      if(value.githubOwnerKey)next.githubOwnerKey=value.githubOwnerKey;
       await atomicJSON(path,{...next,success:outcome,disposition:'attributed'});return 'promoted';
     });
   }
@@ -139,7 +146,7 @@ export class AgentStore {
     const cutoff=now-catalog.settings.backfillWindowDays*86400000,result=[];
     for(const row of await this.rows()){
       if(!['attributed','unverified'].includes(row.disposition)||!owner(row)||Date.parse(row.occurredAt)<cutoff||Date.parse(row.occurredAt)>now||(row.success===null&&(catalog.settings.countUnconfirmedCalls!==true||row.channel==='codex'&&row.feature.startsWith('skill:'))))continue; // Codex skill results come from its journal.
-      const matches=catalog.plugins.filter(item=>item.channel===row.channel&&(row.remote?item.remotePluginId===row.remote.remotePluginId:item.pluginId===row.pluginId));
+      const matches=catalog.plugins.filter(item=>matchesCatalog(row,item));
       const owners=[...new Map(matches.map(item=>[item.hanaRef,item])).values()];
       if(owners.length===1)result.push({...row,hanaRef:owners[0].hanaRef});
     }return result;

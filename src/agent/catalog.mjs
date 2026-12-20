@@ -1,3 +1,18 @@
+import {createHash} from 'node:crypto';
+
+// Antigravity has no installation source ID. Compare only the publisher across host-specific repositories.
+// Keep the digest on the local call so a later reinstall cannot change its attribution.
+export const githubOwnerKey = owner => createHash('sha256').update(owner.toLowerCase()).digest('hex');
+
+export function matchesCatalog(row,item) {
+  if(item.channel!==row.channel)return false;
+  if(row.remote)return item.remotePluginId===row.remote.remotePluginId;
+  if(item.pluginId!==row.pluginId)return false;
+  // Older records and manifests without a recognizable repository retain name-based matching.
+  return row.channel!=='antigravity'||!row.githubOwnerKey||
+    (typeof item.githubRepo==='string'&&githubOwnerKey(item.githubRepo.split('/')[0])===row.githubOwnerKey);
+}
+
 const token=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value);
 const knownChannels=new Set(['claude','codex','antigravity']);
 export function validateCatalog(value) {
