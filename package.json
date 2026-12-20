@@ -1,6 +1,6 @@
 {
   "name": "@hanamesh/usage",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "description": "Consent-gated, device-signed HanaMesh usage events for DSH",
   "type": "module",
   "main": "lib/host/index.js",

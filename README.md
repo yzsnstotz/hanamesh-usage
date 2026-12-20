@@ -2,7 +2,7 @@
 
 HanaMesh Usage shows which plugins you installed, opened, used or removed in DeepSeek Harness (DSH). You can see which records reached HanaMesh, which are waiting and which stayed on this device.
 
-**Using Claude Code or Codex?** See the [agent plugin guide](agent/README.md). This page covers only DSH, including its recording switch and defaults. The agent plugin has its own consent step and does not upload activity by default.
+**Using Claude Code, Codex or Antigravity?** See the [agent plugin guide](agent/README.md). This page covers only DSH, including its recording switch and defaults. The agent plugin has its own consent step and does not upload activity by default.
 
 ## Install
 
