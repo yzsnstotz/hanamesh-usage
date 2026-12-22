@@ -11,7 +11,11 @@ async function antigravityOwner(root) {
       if(dir&&!(await lstat(join(root,dir))).isDirectory())continue;
       const path=join(root,dir,'plugin.json');
       if(!(await lstat(path)).isFile())return;
-      const repository=(await readJSON(path,null))?.repository;
+      const manifest=await readJSON(path,null);
+      if(manifest===null||typeof manifest!=='object'||Array.isArray(manifest))return;
+      // agy generates a root manifest without the repository and keeps the author's own file beside it.
+      if(!Object.hasOwn(manifest,'repository'))continue;
+      const repository=manifest.repository;
       const url=typeof repository==='string'?repository:repository?.url;
       if(typeof url!=='string')return;
       const source=url.trim();

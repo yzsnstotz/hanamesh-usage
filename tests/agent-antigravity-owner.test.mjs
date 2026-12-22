@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdir,writeFile} from 'node:fs/promises';
-import {join} from 'node:path';
+import {mkdir,rm,symlink,writeFile} from 'node:fs/promises';
+import {dirname,join} from 'node:path';
 import {agentHome} from './fixtures/agent.mjs';
 import {installedPlugins} from '../lib/agent/inventory.mjs';
 import {projectHook} from '../lib/agent/project.mjs';
@@ -9,6 +9,7 @@ import {projectPreparation} from '../lib/agent/preparation.mjs';
 import {AgentStore} from '../lib/agent/store.mjs';
 import {status} from '../lib/agent/status.mjs';
 import {uploadOnce} from '../lib/agent/upload.mjs';
+import {githubOwnerKey} from '../lib/agent/catalog.mjs';
 
 const channel='antigravity', pluginId='target@antigravity';
 const card=(hanaRef,githubRepo)=>({channel,pluginId,pluginName:'target',marketplace:channel,hanaRef,githubRepo,mcpServers:['echo'],skills:[]});
@@ -94,4 +95,60 @@ test('a result can supply a missing owner before signing, but cannot clear an ex
   assert.deepEqual(await store.pending(catalog(a)),[]);
   assert.deepEqual((await store.pending(catalog(a,b))).map(r=>r.hanaRef),['second','second']);
   assert.deepEqual(await store.pending(catalog(b,card('ambiguous','vendor-b/other'))),[]);
+});
+
+// `agy plugin install` (1.5.31) keeps .claude-plugin/plugin.json and generates a root plugin.json with only these fields.
+const generated={description:'Fixture',name:'target',version:'1.0.0'};
+const compatible={...generated,repository:'https://github.com/vendor-b/skills'};
+async function owner(t,manifests,prepare) {
+  const home=await agentHome(t,'agy-manifests-'), root=join(home,'config/plugins/target');
+  for(const [path,value] of Object.entries({'plugin.json':generated,'.claude-plugin/plugin.json':compatible,...manifests})) {
+    if(value===undefined)continue;
+    await mkdir(dirname(join(root,path)),{recursive:true});
+    await writeFile(join(root,path),typeof value==='string'?value:JSON.stringify(value));
+  }
+  await prepare?.(root,home);
+  const [plugin]=await installedPlugins(channel,home);
+  assert.equal(plugin.pluginId,pluginId);
+  return plugin.githubOwnerKey;
+}
+
+test('the root manifest agy generates without a repository does not hide the publisher in the Claude manifest',async t=>{
+  const {store,home,install,call}=await fixture(t);
+  await install('https://github.com/vendor-b/skills','.claude-plugin');
+  await writeFile(join(home,'config/plugins/target/plugin.json'),JSON.stringify(generated));
+  await store.record(call(await installedPlugins(channel,home),'generated'),true);
+  assert.deepEqual(await store.eligible(catalog(a)),[]);
+  assert.deepEqual((await store.eligible(catalog(a,b))).map(r=>r.hanaRef),['second']);
+  assert.equal(await owner(t,{'.antigravity-plugin/plugin.json':generated}),githubOwnerKey('vendor-b'));
+});
+
+test('a repository declared by a higher manifest is never replaced by a lower one',async t=>{
+  assert.equal(await owner(t,{'plugin.json':{...generated,repository:'https://github.com/vendor-a/agy'}}),githubOwnerKey('vendor-a'));
+  for(const repository of ['https://gitlab.com/vendor-a/agy','https://github.com.example.org/vendor-a/agy','',null,{},{type:'git'}]) {
+    assert.equal(await owner(t,{'plugin.json':{...generated,repository}}),undefined,JSON.stringify(repository));
+    assert.equal(await owner(t,{'.antigravity-plugin/plugin.json':{...generated,repository}}),undefined,JSON.stringify(repository));
+  }
+});
+
+test('no declared repository, or an unreadable higher manifest, leaves the owner unknown',async t=>{
+  assert.equal(await owner(t,{'.claude-plugin/plugin.json':generated}),undefined);
+  for(const broken of ['{','null','[]','"text"'])assert.equal(await owner(t,{'plugin.json':broken}),undefined,broken);
+  assert.equal(await owner(t,{'plugin.json':undefined},root=>mkdir(join(root,'plugin.json'))),undefined);
+});
+
+test('manifest symlinks are not followed or skipped to reach another publisher',{skip:process.platform==='win32'},async t=>{
+  const link=path=>async(root,home)=>{
+    const outside=join(home,'outside.json');
+    await writeFile(outside,JSON.stringify(path==='plugin.json'?generated:compatible));
+    await rm(join(root,path),{force:true});
+    await symlink(outside,join(root,path));
+  };
+  assert.equal(await owner(t,{},link('plugin.json')),undefined);
+  assert.equal(await owner(t,{},link('.claude-plugin/plugin.json')),undefined);
+  assert.equal(await owner(t,{'.claude-plugin/plugin.json':undefined},async(root,home)=>{
+    await mkdir(join(home,'outside'));
+    await writeFile(join(home,'outside/plugin.json'),JSON.stringify(compatible));
+    await symlink(join(home,'outside'),join(root,'.claude-plugin'));
+  }),undefined);
 });
