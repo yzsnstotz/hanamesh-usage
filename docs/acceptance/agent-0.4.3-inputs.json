@@ -8,7 +8,7 @@
     "name": "@hanamesh/core",
     "version": "0.6.2",
     "agentProtocolVersion": 2,
-    "tarballSha256": "0761a381cbff6c0671976812ed80b6b0b884e32f898f72677904455475d64c4a",
-    "sourceRevision": "9ed80b4994461648dc2709c3428aa78a4bbccef2"
+    "tarballSha256": "4f684db5464dd583e01bad37a5eeacf600a7ccbe75148a633c06f0b5ba5660dd",
+    "sourceRevision": "cd04e819035a15010013a2508e83809b52850e11"
   }
 }
