@@ -198,9 +198,9 @@ test('unsettled commands are bounded and a failed settlement releases the slot',
 test('Usage installs registration interception before awaiting storage and removes it on startup failure',async()=>{
   const {apply}=await import('../lib/host/index.js');
   const handlers=new Map(),error=new Error('synthetic-domain-failure');let fail;
-  const ctx={agents:{},on(name,fn){handlers.set(name,fn);return()=>handlers.delete(name);},effect:fn=>fn(),storage:{domain:{open:()=>new Promise((_,reject)=>{fail=reject;})}}};
+  const ctx={agents:{},on(name,fn){handlers.set(name,fn);return()=>handlers.delete(name);},effect:fn=>fn(),inject:async(_needs,run)=>run(ctx),storage:{domain:{open:()=>new Promise((_,reject)=>{fail=reject;})}}};
   const applying=apply(ctx);
   try {assert.equal(typeof handlers.get('internal/get'),'function');}
-  finally {fail(error);await assert.rejects(applying,value=>value===error);}
+  finally {while(!fail)await new Promise(setImmediate);fail(error);await assert.rejects(applying,value=>value===error);}
   assert.equal(handlers.size,0);
 });

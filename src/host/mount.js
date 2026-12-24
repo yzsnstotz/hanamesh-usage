@@ -3,7 +3,6 @@ import { UsageError, UsageStore, EventStore, commitAfterSource, computeForTermin
 import {bundleSourceKey} from '../core/source-cards.js';
 import { computeKey, splitComputeUsage } from '../core/compute.js';
 import { computeEventForTurn } from '../core/compute-event.js';
-import { mountToolFacts } from './tool-facts.js';
 import { signUsageEvent } from './core-link.js';
 import { mountTransport } from './transport.js';
 import { createRecordSeat } from './record.js';
@@ -11,7 +10,7 @@ import { createUsageReporter } from './upload.js';
 import { createPluginErrors } from './plugin-errors.js';
 import { createInventory } from './inventory.js';
 import { commandPackage } from './command-source.js';
-import { mountCommandFacts } from './command-facts.js';
+import { mountStartupObservers } from './startup-observers.js';
 import { createPageFacts } from './page-facts.js';
 import { ownedByProfileBundle } from './page-source.js';
 import { HOST_VERSIONS } from './pins.js';
@@ -24,10 +23,12 @@ import { readContributions } from './contributions.js';
  * @param {{global: import('../core/index.js').EventGlobalPort, close(): Promise<void>}} eventDomain
  * @param {Required<import('./contracts.js').Config>} config
  * @param {{status(): 'absent'|'incompatible'|'present',get(): import('./core-link.js').CoreService|null,onChange(listener:(status:'absent'|'incompatible'|'present',core:import('./core-link.js').CoreService|null)=>void):()=>void,close():void}} coreLink
- * @param {(accept:(fact:unknown)=>void)=>ReturnType<typeof mountCommandFacts>} [commandSource]
+ * @param {ReturnType<typeof mountStartupObservers>} [observers]
  * @param {{global:import('../core/index.js').PluginErrorPort,stopMark?:import('../core/index.js').PluginErrorStopPort|null,close():Promise<void>,facts:import('../core/index.js').PluginErrorFacts}|null} [errorDomain]
  */
-export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSource = accept=>mountCommandFacts(ctx,accept,config.maxPending), errorDomain = null) {
+export function mountUsage(ctx, domain, eventDomain, config, coreLink, observers, errorDomain = null) {
+  /** Only an observer made here is closed here; the plugin's own outlives a reload of the services below it. */
+  const ownObservers=observers?null:mountStartupObservers(ctx,config.maxPending),observed=observers??/** @type {NonNullable<typeof ownObservers>} */(ownObservers);
   const eventRetentionDays=config.eventRetentionDays??DEFAULT_EVENT_RETENTION_DAYS,queryLimit=config.queryLimit??DEFAULT_QUERY_LIMIT;
   const store = new UsageStore(domain.global, config.maxRecords, queryLimit);
   const eventStore = new EventStore(eventDomain.global, config.maxEvents, Date.now, eventRetentionDays, queryLimit);
@@ -45,8 +46,10 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
     const core=coreLink.get();if(core===null)return {core:null,deviceId:null,consent:/** @type {const} */('unknown')};
     try{return {core,deviceId:core.getDeviceId(),consent:core.getConsent()};}catch{return {core:null,deviceId:null,consent:/** @type {const} */('unknown')};}
   };
+  /** When recording was last switched on or off; undefined when Core cannot say. */
+  const consentSince=()=>{try{return coreLink.get()?.getConsentChangedAt?.();}catch{return undefined;}};
   let consentEpoch = 1;
-  const tools = mountToolFacts(ctx,() => coreState().consent === 'granted' ? consentEpoch : 0, config.maxPending);
+  const tools = observed.connectTools(() => coreState().consent === 'granted' ? consentEpoch : 0);
   /** @typedef {NonNullable<ReturnType<typeof tools.observe>>} Attribution */
   /** Bounded code-only diagnostics: never print raw errors, sessions or payloads. @param {unknown} error */
   const note = (error) => {
@@ -191,15 +194,14 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
     jobs=run.then(()=>{},error=>{note(error);});return run;
   }
   // A command success is a Host-observed operation, never a browser claim or a GUI-open assertion.
-  const commandFacts=commandSource(fact=>{
-    if(closing||coreState().consent!=='granted'||fact===null||typeof fact!=='object'||Array.isArray(fact))return;
-    const item=/** @type {{phase?:unknown,commandId?:unknown,source?:unknown,occurredAt?:unknown}} */(fact);
-    if(item.phase!=='succeeded'||typeof item.commandId!=='string'||typeof item.occurredAt!=='number'||!Number.isSafeInteger(item.occurredAt))return;
+  const recordCommand=(/** @type {import('./startup-observers.js').CommandFact} */item)=>{
+    if(closing||coreState().consent!=='granted')return;
+    if(item.source===null){failures.COMMAND_SOURCE_OWNER_NOT_FOUND=(failures.COMMAND_SOURCE_OWNER_NOT_FOUND??0)+1;return;}
     const hanaRef=commandPackage(ctx,item.source,code=>note(new UsageError(code)));if(hanaRef===null)return;
     const observedAt=new Date(item.occurredAt);if(!Number.isFinite(observedAt.getTime()))return;
     const occurredAt=observedAt.toISOString();
     const idempotencyKey=`command:${item.commandId}:succeeded`;
-    const source=/** @type {{entryId:string,moduleName:string}} */(item.source);
+    const source=item.source;
     accepted++;
     jobs=jobs.then(async()=>{
       // Same rule as page opens: only a command owned by a bundle the person installed counts as plugin use.
@@ -207,9 +209,10 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
       let owner=null;try{owner=await ownedByProfileBundle(/** @type {any} */(ctx.get('pluginManager')),source);}catch{note(new UsageError('COMMAND_SOURCE_UNREADABLE'));return;}
       if(owner!==hanaRef){filtered.commands++;return;}
       const result=await recordSeat({hanaRef,action:'use',occurredAt,idempotencyKey,sourcePlugin:hanaRef});if(result.disposition==='rejected')note(new UsageError(result.code??'RECORD_FAILED'));}).catch(note);
-  });
+  };
+  /** What ended earlier waits until Core can say whether, and since when, recording is on. */
+  let commandsConnected=false;
   const stopEvent = ctx.on('session/event', (session, event) => {
-    commandFacts.observe(session,event);
     const attribution = tools.observe(session,event);
     if (event.type === 'turn/end') schedule(session, attribution);
   });
@@ -229,6 +232,7 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
   const attachCore=(status,core)=>{
     consentEpoch++;tools.reset();pages.revoke();stopConsent?.();stopConsent=null;
     if(status!=='present'||core===null){reporter.stop();errors.stop();return;}
+    if(!commandsConnected){commandsConnected=true;if(observed.connectCommands(recordCommand,consentSince())&&coreState().consent==='granted')note(new UsageError('QUEUE_FULL'));}
     const discardRetired=()=>core.isDeviceRetired?eventStore.discardRetiredDevices(core.isDeviceRetired):Promise.resolve();
     stopConsent=core.onConsentChange((state,changedAt)=>{
       consentEpoch++;tools.reset();pages.revoke();if(state==='withheld'){reporter.stop();errors.stop();}accepted++;
@@ -321,7 +325,7 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
     async close() {
       if (closing) return;
       closing = true;
-      stopEvent(); stopCreated();tools.close();commandFacts.close();pages.close();await stopPages.dispose();stopCore();stopConsent?.();reporter.stop();errors.stop();coreLink.close();
+      stopEvent(); stopCreated();tools.close();observed.disconnectCommands();ownObservers?.close();pages.close();await stopPages.dispose();stopCore();stopConsent?.();reporter.stop();errors.stop();coreLink.close();
       try { await jobs; await inventory.close(); await reporter.drain(); await errors.close(); await store.close(); await eventStore.drain(); }
       finally { await Promise.all([domain.close(),eventDomain.close(),errorDomain?.close()]); }
     },

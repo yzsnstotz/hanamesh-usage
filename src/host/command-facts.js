@@ -22,10 +22,11 @@ export function ownerOf(caller) {
 /** Produce Usage-owned facts from native command registrations and original session edges.
  * No service implementation, session identity, arguments or result text is persisted here.
  * @param {import('@deepseek-ai/cordis').Context} ctx
- * @param {(fact:unknown)=>void} accept
+ * @param {(fact:any)=>void} accept
  * @param {number} maxPending
+ * @param {boolean} [reportUnowned] Also pass on commands whose registration was not seen, with `source: null`.
  */
-export function mountCommandFacts(ctx,accept,maxPending) {
+export function mountCommandFacts(ctx,accept,maxPending,reportUnowned=false) {
   /** @type {Map<object,Map<string,PendingCommand>>} */
   const pending=new Map();
   let count=0,closed=false;
@@ -76,7 +77,7 @@ export function mountCommandFacts(ctx,accept,maxPending) {
       if(!commands||!item||edge.seq<=item.seq)return;
       commands.delete(data.commandId);count--;
       if(commands.size===0)pending.delete(session);
-      if(data.kind!=='success'||item.source===null||typeof edge.time!=='number'||!Number.isSafeInteger(edge.time))return;
+      if(data.kind!=='success'||item.source===null&&!reportUnowned||typeof edge.time!=='number'||!Number.isSafeInteger(edge.time))return;
       accept(Object.freeze({commandId:data.commandId,phase:'succeeded',commandName:item.commandName,source:item.source,occurredAt:edge.time}));
     },
     close(){if(closed)return;closed=true;stop();stopDisposed();pending.clear();count=0;},
