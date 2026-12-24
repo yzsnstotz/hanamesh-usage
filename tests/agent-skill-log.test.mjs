@@ -32,7 +32,8 @@ async function fixture(t,channel='codex'){
   const {publicKey,privateKey}=generateKeyPairSync('ed25519');
   const deviceId=createHash('sha256').update(publicKey.export({format:'der',type:'spki'}).subarray(-32)).digest('base64url');
   const posted=[],state={state:'granted',authorization:'website',consentId,changedAt:agreed};
-  const fresh=()=>({agentHome:root,env:{},host:{channel,home:host},config:{serverOrigin:'http://127.0.0.1:1',websiteOrigin:'http://127.0.0.1:2',requestTimeoutMs:1000},store:new AgentStore(root),
+  const env={};
+  const fresh=()=>({agentHome:root,env,host:{channel,home:host},config:{serverOrigin:'http://127.0.0.1:1',websiteOrigin:'http://127.0.0.1:2',requestTimeoutMs:1000},store:new AgentStore(root),
     async call(input){
       if(input.operation==='state')return {consent:state,deviceId};
       if(input.operation==='sign')return {signature:sign(null,Buffer.from(input.bytes,'base64'),privateKey).toString('base64')};
@@ -202,4 +203,32 @@ test('Claude Code does not count unfinished, failed, unmarked or unknown typed s
   ]){
     const f=await fixture(t,'claude');await f.start();await f.write(rows);await f.upload();assert.deepEqual(f.uses(),[],name);assert.equal((await skillLogStatus(f.r)).unreadableSessions,unreadable,name);
   }
+});
+
+test('Codex store skills and compute follow the native ID, including a selected skill and a same-name local plugin',async t=>{
+ const f=await fixture(t);
+ const remotePluginId='plugin_fixture_alpha',market='openai-curated-remote';
+ const bin=join(f.home,'bin'),dir=join(f.host,'plugins/cache',market,'alpha','2.0.0');
+ await mkdir(bin);await cp(f.plugins[0].dir,dir,{recursive:true});
+ const skill=join(dir,'skills/fruit/SKILL.md');
+ const state={installed:[{name:'alpha',remote_plugin_id:remotePluginId,enabled:true,installed:true}]};
+ const script=`console.log(${JSON.stringify(JSON.stringify(state))})`;
+ if(process.platform==='win32'){
+  const pkg=join(bin,'node_modules/@openai/codex');
+  await mkdir(join(pkg,'bin'),{recursive:true});await writeFile(join(bin,'codex.cmd'),'@exit /b 99');
+  await writeFile(join(pkg,'package.json'),JSON.stringify({name:'@openai/codex'}));await writeFile(join(pkg,'bin/codex.js'),script);
+ }else{
+  await writeFile(join(bin,'codex'),`#!${process.execPath}\n${script}\n`);await chmod(join(bin,'codex'),0o755);
+ }
+ Object.assign(f.r.env,{HOME:f.home,PATH:bin,SystemRoot:process.env.SystemRoot});
+ const entry={channel:'codex',pluginId:'alpha@'+market,remotePluginId,hanaRef:'store-alpha',skills:['fruit']};
+ f.catalog.plugins.push({...entry,remotePluginId:'different-id',hanaRef:'other'});
+ await f.start();await f.write([meta,...read(1,1,skill),...open(2,20),named(21,skill),answer(22),tokens(23,42),end(2,24),...read(3,40,skill,{exit_code:1,status:'failed'})]);
+ await f.upload();assert.deepEqual(f.posted,[],'a matching name is insufficient');
+ f.catalog.plugins.push(entry);await f.upload();
+ assert.deepEqual(f.uses(),['store-alpha skill:fruit','store-alpha skill:fruit']);
+ assert.equal(f.posted.filter(row=>row.action==='compute').length,2);
+ for(const row of f.posted){assert.equal(row.remotePluginId,remotePluginId);assert.equal(row.hanaRef,'store-alpha');}
+ assert.doesNotMatch(JSON.stringify(f.posted),/SKILL.md|BODY_SECRET|ANSWER_SECRET/);
+ await f.upload();assert.equal(f.uses().length,2);
 });
