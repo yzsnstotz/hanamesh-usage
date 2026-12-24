@@ -38,7 +38,8 @@ async function fixture(t,channel='codex'){
   const deviceId=createHash('sha256').update(publicKey.export({format:'der',type:'spki'}).subarray(-32)).digest('base64url');
   const posted=[],state={state:'granted',authorization:'website',consentId,changedAt:agreed};
   const env={};
-  const fresh=()=>({agentHome:root,env,host:{channel,home:host},config:{serverOrigin:'http://127.0.0.1:1',websiteOrigin:'http://127.0.0.1:2',requestTimeoutMs:1000},store:new AgentStore(root),
+  const config={serverOrigin:'http://127.0.0.1:1',websiteOrigin:'http://127.0.0.1:2',requestTimeoutMs:1000};
+  const fresh=()=>({agentHome:root,env,host:{channel,home:host},config,store:new AgentStore(root),
     async call(input){
       if(input.operation==='state')return {consent:state,deviceId};
       if(input.operation==='sign')return {signature:sign(null,Buffer.from(input.bytes,'base64'),privateKey).toString('base64')};
@@ -226,6 +227,7 @@ test('Codex store skills and compute follow the native ID, including a selected 
   await writeFile(join(bin,'codex'),`#!${process.execPath}\n${script}\n`);await chmod(join(bin,'codex'),0o755);
  }
  Object.assign(f.r.env,{HOME:f.home,PATH:bin,SystemRoot:process.env.SystemRoot});
+ f.r.config.requestTimeoutMs=30000; // The stand-in codex is a real process and can need over a second on a busy computer.
  const entry={channel:'codex',pluginId:'alpha@'+market,remotePluginId,hanaRef:'store-alpha',skills:['fruit']};
  f.catalog.plugins.push({...entry,remotePluginId:'different-id',hanaRef:'other'});
  await f.start();await f.write([meta,...read(1,1,skill),...open(2,20),named(21,skill),answer(22),tokens(23,42),end(2,24),...read(3,40,skill,{exit_code:1,status:'failed'})]);
