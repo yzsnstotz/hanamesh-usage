@@ -75,13 +75,13 @@ export class AgentStore {
     });
   }
   /** Calls recorded before sources were kept: the plugin's present source is theirs only when every present install of
-   * it is older than the call and names that one source. All others stay unreported. */
+   * it was installed and last updated before the call and names that one source. All others stay unreported. */
   async recoverClaudeSources(installed){
     return this.mutate(async()=>{
       for(const row of await this.rows()){
         if(row.channel!=='claude'||row.claudeSourceKey||row.wire||row.delivery||row.remote)continue;
         const installs=installed.filter(plugin=>plugin.pluginId===row.pluginId),key=installs[0]?.claudeSourceKey;
-        if(key&&installs.every(plugin=>plugin.claudeSourceKey===key&&Date.parse(plugin.installedAt)<=Date.parse(row.occurredAt)))
+        if(key&&installs.every(plugin=>plugin.claudeSourceKey===key&&plugin.sourceSince<=Date.parse(row.occurredAt)))
           await atomicJSON(join(this.dir,row.factId+'.json'),{...row,claudeSourceKey:key});
       }
     });

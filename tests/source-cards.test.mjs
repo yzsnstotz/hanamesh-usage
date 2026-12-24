@@ -60,7 +60,7 @@ test('calls recorded before sources were kept get one only from an install that 
  const root=await agentHome(t,'hm-backlog-'),store=new AgentStore(root),key=claudeKey('owner/repo',null);
  const facts=[['a','tool@site'],['b','late@site'],['c','unknown@site'],['d','two@site'],['e','gone@site'],['f','undated@site']];
  for(const [n,pluginId] of facts)await store.record({factId:n.repeat(64),channel:'claude',pluginId,feature:'skill:run',success:true,occurredAt:'2026-12-20T00:00:00.000Z',disposition:'attributed'},true);
- const install=(pluginId,installedAt,claudeSourceKey=key)=>({pluginId,installedAt,claudeSourceKey});
+ const install=(pluginId,at,claudeSourceKey=key)=>({pluginId,...(at?{sourceSince:Date.parse(at)}:{}),claudeSourceKey});
  await store.recoverClaudeSources([install('tool@site','2026-12-01T00:00:00.000Z'),install('late@site','2026-12-21T00:00:00.000Z'),install('unknown@site','2026-12-01T00:00:00.000Z',null),
   install('two@site','2026-12-01T00:00:00.000Z'),install('two@site','2026-12-01T00:00:00.000Z',claudeKey('other/repo',null)),install('undated@site')]);
  assert.deepEqual((await store.rows()).map(row=>row.claudeSourceKey),[key,undefined,undefined,undefined,undefined,undefined]);

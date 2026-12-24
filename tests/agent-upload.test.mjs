@@ -37,11 +37,14 @@ test('a future channel is skipped before caching and uploading Claude activity',
 test('Claude calls kept by an earlier version are sent once their install proves the source',async t=>{
  const f=await fixture(t,'claude'),home=f.r.env.CLAUDE_CONFIG_DIR;
  const send=()=>uploadOnce(f.r,{now:Date.parse('2026-10-16T00:00:00.000Z'),request:f.request});
- const install=async installedAt=>{await mkdir(join(home,'plugins'),{recursive:true});await writeFile(join(home,'plugins/installed_plugins.json'),JSON.stringify({plugins:{'target@market':[{installPath:join(home,'x'),installedAt,directoryRepositoryKey:'github.com/owner/repo#'}]}}));};
+ const install=async(installedAt,lastUpdated)=>{await mkdir(join(home,'plugins'),{recursive:true});await writeFile(join(home,'plugins/installed_plugins.json'),JSON.stringify({plugins:{'target@market':[{installPath:join(home,'x'),installedAt,lastUpdated,directoryRepositoryKey:'github.com/owner/repo#'}]}}));};
  await f.r.store.record({...f.row,channel:'claude'},true);
  await send();assert.equal(f.posted.length,0,'no install to prove it');
- await install('2026-10-15T11:00:00.000Z');await send();assert.equal(f.posted.length,0,'installed after the call');
- await install('2026-10-01T00:00:00.000Z');await send();
+ const early='2026-10-01T00:00:00.000Z',late='2026-10-15T11:00:00.000Z';
+ for(const [installed,updated,label] of [[late,late,'installed after the call'],[early,late,'installed before, updated after the call'],[early,undefined,'no update time'],[early,'unreadable','unreadable update time'],[undefined,early,'no install time']]){
+  await install(installed,updated);await send();assert.equal(f.posted.length,0,label);
+ }
+ await install(early,early);await send();
  assert.deepEqual(f.posted.filter(row=>row.action==='use').map(row=>row.hanaRef),['hana-target']);
 });
 test('a future channel cannot hide an invalid Claude plugin or malformed row',async t=>{

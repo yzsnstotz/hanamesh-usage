@@ -52,7 +52,9 @@ export async function installedPlugins(channel,hostHome,options={}) {
         // Installs from the official directory name their repository on the row itself and have no local market.
         const key=row.directoryRepositoryKey===undefined?markets.get(plugin.marketplace).get(plugin.pluginName):directoryKey(row.directoryRepositoryKey);
         if(key)plugin.claudeSourceKey=key;
-        if(typeof row.installedAt==='string')plugin.installedAt=row.installedAt;
+        // An update can come from a market that has since moved to another repository, so both times count.
+        const changed=[row.installedAt,row.lastUpdated].map(value=>typeof value==='string'?Date.parse(value):NaN);
+        if(changed.every(Number.isFinite))plugin.sourceSince=Math.max(...changed);
         result.push(plugin);
       }
     }
