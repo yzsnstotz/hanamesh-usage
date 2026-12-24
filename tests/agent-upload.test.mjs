@@ -2,7 +2,7 @@ import {agentHome} from './fixtures/agent.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {claudeKey,validateCatalog} from '../src/agent/catalog.mjs';
-import {readFile,rm} from 'node:fs/promises';
+import {mkdir,readFile,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash,generateKeyPairSync,sign,verify} from 'node:crypto';
 import {AgentStore} from '../src/agent/store.mjs';
@@ -16,7 +16,7 @@ async function fixture(t,channel='codex'){
  const {publicKey,privateKey}=generateKeyPairSync('ed25519');
  const deviceId=createHash('sha256').update(publicKey.export({format:'der',type:'spki'}).subarray(-32)).digest('base64url');
  const consentId='11111111-1111-4111-8111-111111111111';let consent='granted';const calls=[],posted=[];
- const r={agentHome:root,config:{serverOrigin:'http://127.0.0.1:34111',websiteOrigin:'http://127.0.0.1:34112'},store:new AgentStore(root),async call(input){calls.push(input.operation);if(input.operation==='state')return {consent:{state:consent,consentId,authorization:'website'},deviceId};if(input.operation==='sign'){assert.deepEqual(Object.keys(input).sort(),['bytes','operation']);assert.equal(Buffer.from(input.bytes,'base64').toString('base64'),input.bytes);return {signature:sign(null,Buffer.from(input.bytes,'base64'),privateKey).toString('base64url')};}if(input.operation==='signRequest')return {'x-fixture':'signed'};return {deviceId};}};
+ const r={agentHome:root,env:{CLAUDE_CONFIG_DIR:join(root,'claude')},config:{serverOrigin:'http://127.0.0.1:34111',websiteOrigin:'http://127.0.0.1:34112'},store:new AgentStore(root),async call(input){calls.push(input.operation);if(input.operation==='state')return {consent:{state:consent,consentId,authorization:'website'},deviceId};if(input.operation==='sign'){assert.deepEqual(Object.keys(input).sort(),['bytes','operation']);assert.equal(Buffer.from(input.bytes,'base64').toString('base64'),input.bytes);return {signature:sign(null,Buffer.from(input.bytes,'base64'),privateKey).toString('base64url')};}if(input.operation==='signRequest')return {'x-fixture':'signed'};return {deviceId};}};
  const catalog={schemaVersion:1,eventProtocol:'hm-agent-v1',generatedAt:'2026-10-15T00:00:00.000Z',settings:{uploadIntervalMs:60000,catalogRefreshMs:300000,backfillWindowDays:30,countUnconfirmedCalls:false},plugins:[{hanaRef:'hana-target',githubRepo:'owner/repo',...(channel==='claude'?{repoSubdirectory:null}:{}),channel,pluginName:'target',marketplace:'market',pluginId:'target@market',mcpServers:['probe'],skills:['hello']}]};
  const request=async(origin,path,init)=>{calls.push(path);if(path==='/v1/registry/agent-catalog')return catalog;assert.equal(path,'/v2/usage/events');const rows=JSON.parse(init.body);posted.push(...rows);for(const row of rows){assert.ok(verify(null,Buffer.from(agentSigningJSON(row)),publicKey,Buffer.from(row.signature,'base64url')));assert.equal(verify(null,Buffer.from(agentSigningJSON({...row,channel:row.channel==='codex'?'claude':'codex'})),publicKey,Buffer.from(row.signature,'base64url')),false);}return {durability:'committed',accepted:rows.length,duplicates:0,rejected:[]};};
  const row={factId:'a'.repeat(64),channel:'codex',pluginId:'target@market',feature:'mcp:echo',success:true,occurredAt:'2026-10-15T10:00:00.000Z',disposition:'attributed'};
@@ -33,6 +33,16 @@ test('a future channel is skipped before caching and uploading Claude activity',
  assert.deepEqual(f.r.cachedCatalog.value,expected);
  assert.deepEqual(JSON.parse(await readFile(join(f.r.agentHome,'catalog.json'),'utf8')),expected);
  assert.deepEqual(f.posted.filter(row=>row.action==='use').map(row=>[row.channel,row.hanaRef]),[['claude','hana-target']]);
+});
+test('Claude calls kept by an earlier version are sent once their install proves the source',async t=>{
+ const f=await fixture(t,'claude'),home=f.r.env.CLAUDE_CONFIG_DIR;
+ const send=()=>uploadOnce(f.r,{now:Date.parse('2026-10-16T00:00:00.000Z'),request:f.request});
+ const install=async installedAt=>{await mkdir(join(home,'plugins'),{recursive:true});await writeFile(join(home,'plugins/installed_plugins.json'),JSON.stringify({plugins:{'target@market':[{installPath:join(home,'x'),installedAt,directoryRepositoryKey:'github.com/owner/repo#'}]}}));};
+ await f.r.store.record({...f.row,channel:'claude'},true);
+ await send();assert.equal(f.posted.length,0,'no install to prove it');
+ await install('2026-10-15T11:00:00.000Z');await send();assert.equal(f.posted.length,0,'installed after the call');
+ await install('2026-10-01T00:00:00.000Z');await send();
+ assert.deepEqual(f.posted.filter(row=>row.action==='use').map(row=>row.hanaRef),['hana-target']);
 });
 test('a future channel cannot hide an invalid Claude plugin or malformed row',async t=>{
  const {catalog}=await fixture(t,'claude'),[claude]=catalog.plugins;

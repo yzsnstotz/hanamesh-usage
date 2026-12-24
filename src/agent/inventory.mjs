@@ -49,8 +49,10 @@ export async function installedPlugins(channel,hostHome,options={}) {
       for(const row of rows) if(typeof row.installPath==='string'){
         const plugin=await describe(id,row.installPath);
         if(!markets.has(plugin.marketplace))markets.set(plugin.marketplace,await claudeSources(hostHome,plugin.marketplace));
-        const key=markets.get(plugin.marketplace).get(plugin.pluginName);
+        // Installs from the official directory name their repository on the row itself and have no local market.
+        const key=row.directoryRepositoryKey===undefined?markets.get(plugin.marketplace).get(plugin.pluginName):directoryKey(row.directoryRepositoryKey);
         if(key)plugin.claudeSourceKey=key;
+        if(typeof row.installedAt==='string')plugin.installedAt=row.installedAt;
         result.push(plugin);
       }
     }
@@ -86,6 +88,13 @@ export async function installedPlugins(channel,hostHome,options={}) {
   return [...new Map(result.map(row=>[`${row.pluginId}:${row.root}`,row])).values()];
 }
 
+const githubRepo=url=>typeof url==='string'?/^(?:https:\/\/github\.com\/|git@github\.com:|(?:https:\/\/)?github:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url)?.[1]:undefined;
+const folder=path=>typeof path==='string'?path.replace(/^\.\//,'').replace(/\/$/,'')||null:path??null;
+/** `github.com/owner/repo#folder`, as Claude records it; nothing after `#` is the repository root. */
+function directoryKey(value){
+ const match=typeof value==='string'&&/^github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?(?:#(.*))?$/i.exec(value);
+ return match?claudeKey(match[1],folder(match[2])):undefined;
+}
 async function claudeSources(home,market){
  const result=new Map();
  try{
@@ -98,19 +107,22 @@ async function claudeSources(home,market){
    if(!safeName(entry?.name))continue;
    const source=entry.source;
    let repo,path;
-   if(typeof source==='string'&&source.startsWith('./')){
-    // Only an explicitly relative plugin belongs to the marketplace tree.
-    if(meta?.source?.source==='github')repo=meta.source.repo;
-    path=source.slice(2);
+   if(typeof source==='string'){
+    // Only a relative plugin belongs to the marketplace tree: `.`, `./folder`, or a bare name under metadata.pluginRoot.
+    const root=manifest.metadata?.pluginRoot;
+    if(source==='.')path=null;
+    else if(source.startsWith('./'))path=source;
+    else if(safeName(source)&&typeof root==='string')path=[root==='.'?null:folder(root),source].filter(Boolean).join('/');
+    else continue;
+    const from=meta?.source;
+    repo=from?.source==='github'?from.repo:from?.source==='git'?githubRepo(from.url):undefined;
    }else if(source?.source==='github'){
     repo=source.repo;path=source.path;
    }else if(['url','git-subdir'].includes(source?.source)&&typeof source.url==='string'){
-    const match=/^(?:https:\/\/github\.com\/|git@github\.com:|(?:https:\/\/)?github:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(source.url);
-    repo=match?.[1]??(source.source==='git-subdir'?source.url:undefined);path=source.path;
+    repo=githubRepo(source.url)??(source.source==='git-subdir'?source.url:undefined);path=source.path;
     if(source.source==='git-subdir'&&!path)repo=undefined;
    }
-   if(typeof path==='string')path=path.replace(/^\.\//,'').replace(/\/$/,'');
-   result.set(entry.name,result.has(entry.name)?undefined:claudeKey(repo,path===''?null:path??null));
+   result.set(entry.name,result.has(entry.name)?undefined:claudeKey(repo,folder(path)));
   }
   return result;
  }catch{return new Map();}

@@ -1,7 +1,7 @@
 // @ts-check
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain';
 import { z } from 'zod';
-import { UsageError, isSnapshot, validateEventSnapshot, retireLegacyPendingNonces, DEFAULT_EVENT_RETENTION_DAYS, DEFAULT_QUERY_LIMIT, validateRetentionDays, validateQueryLimit } from '../core/index.js';
+import { UsageError, isSnapshot, validateEventSnapshot, retireLegacyPendingNonces, DEFAULT_EVENT_RETENTION_DAYS, DEFAULT_QUERY_LIMIT, validateRetentionDays, validateQueryLimit, initialEventSources, validateEventSources, withEventSources } from '../core/index.js';
 import { createCoreLink } from './core-link.js';
 import { mountUsage } from './mount.js';
 import { mountCommandFacts } from './command-facts.js';
@@ -24,6 +24,12 @@ const initialEvents = { schemaVersion:1,events:[],withdrawal:null,inventory:{las
 export const usageEventsDomainSpec = defineDomain({
   name:'hanamesh_usage_events',version:1,layout:'single',tables:{},
   global:{schema:eventSnapshotSchema(value => { try { validateEventSnapshot(value); return true; } catch { return false; } }),initial:initialEvents},
+});
+/** @type {(check: (input: unknown) => boolean) => import('zod').ZodType<import('../core/index.js').EventSourceSnapshot>} */
+const eventSourcesSchema = z.custom;
+export const usageEventSourcesDomainSpec = defineDomain({
+  name:'hanamesh_usage_event_sources',version:1,layout:'single',tables:{},
+  global:{schema:eventSourcesSchema(value => { try { validateEventSources(value); return true; } catch { return false; } }),initial:initialEventSources()},
 });
 
 /** @param {import('@deepseek-ai/cordis').Context} ctx @param {import('./contracts.js').Config} [config] */
@@ -54,11 +60,13 @@ export async function apply(ctx, config = {}) {
     // Register before the first storage await so concurrent contributors are observed.
     /** @type {(fact:unknown)=>void} */ let consumeCommand=()=>{};
     const commandFacts=mountCommandFacts(ctx,fact=>consumeCommand(fact),resolved.maxPending);
-    let domain,eventDomain,coreLink;
+    let domain,eventFile,sourceFile,coreLink;
     try {
       domain = await ctx.storage.domain.open(usageDomainSpec);
       coreLink=createCoreLink(ctx);
-      eventDomain = await ctx.storage.domain.open(usageEventsDomainSpec);
+      const events = eventFile = await ctx.storage.domain.open(usageEventsDomainSpec);
+      const sources = sourceFile = await ctx.storage.domain.open(usageEventSourcesDomainSpec);
+      const eventDomain = {global:withEventSources(events.global,sources.global),close:async()=>{await Promise.all([events.close(),sources.close()]);}};
       // The domain admits historical signed nonces for reading. An unsupported old pending nonce must not
       // block the current sender or be silently re-signed; publish a visible local disposition durably first.
       const before = eventDomain.global.get(), compatible = retireLegacyPendingNonces(before);
@@ -66,6 +74,6 @@ export async function apply(ctx, config = {}) {
       const mounted = mountUsage(ctx, domain, eventDomain, resolved, coreLink, accept=>{consumeCommand=accept;return commandFacts;});
       await mounted.ready;
       return () => mounted.close();
-    } catch (error) { commandFacts.close();coreLink?.close();if(eventDomain)await eventDomain.close();if(domain)await domain.close();throw error; }
+    } catch (error) { commandFacts.close();coreLink?.close();if(sourceFile)await sourceFile.close();if(eventFile)await eventFile.close();if(domain)await domain.close();throw error; }
   });
 }

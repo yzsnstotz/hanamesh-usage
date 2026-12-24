@@ -20,6 +20,17 @@ const maxBodyBytes=64*1024;
  */
 export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize,fetchImpl=fetch,now=Date.now}){
   const cards=createCardCache(fetchImpl);
+  /** The table can take a minute on a slow line, so it loads beside the send queue: switching off, quitting and other
+   * uploads never wait for it. @type {{origin:string,stop:AbortController,done:Promise<Awaited<ReturnType<typeof cards.load>>>}|null} */
+  let loading=null;
+  /** @param {string} origin */
+  function loadCards(origin){
+    if(loading?.origin===origin&&!loading.stop.signal.aborted)return loading;
+    loading?.stop.abort();
+    const stop=new AbortController(),job={origin,stop,done:cards.load(origin,now(),stop.signal)};
+    void job.done.finally(()=>{if(loading===job)loading=null;});
+    return loading=job;
+  }
   let state=/** @type {'idle'|'uploading'|'backoff'|'offline'|'stopped'|'unconfirmed'} */('stopped');
   const confirmed=new Set(),unconfirmed=new Map();
   let sharedSettings=/** @type {import('./contracts.js').SharedUsageSettings|null} */(null),settingsOrigin=/** @type {string|null} */(null),settingsAt=0;
@@ -62,7 +73,7 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
     if(core.getServerOrigin()===null){state='offline';return;}
     state='idle';schedule(5000);
   }
-  function stop(){active=false;clearTimer();state='stopped';nextAttemptAt=null;}
+  function stop(){loading?.stop.abort();active=false;clearTimer();state='stopped';nextAttemptAt=null;}
   /** @param {string} code @param {string[]} ids */
   async function fail(code,ids){
     try{await store.markAttempts(ids,null,true);}catch{return persistenceFailure(ids);}
@@ -96,7 +107,8 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
     if(link.get()?.getConsent()!=='granted'){stop();return /** @type {const} */('withheld');}
     return null;
   }
-  async function runOnceRaw(){
+  /** @param {{origin:string,table:ReadonlyMap<string,string|null>}|null} loaded @param {(origin:string)=>void} needCards */
+  async function runOnceRaw(loaded,needCards){
     pruneObservations();
     if(persistenceFailed)return unconfirmed.size>0?/** @type {const} */('unconfirmed'):/** @type {const} */('stopped');
     if(unconfirmed.size>0){state='unconfirmed';return /** @type {const} */('unconfirmed');}
@@ -121,8 +133,9 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
       catch{return persistenceFailure([]);}
       const device=core.getDeviceId();
       if(store.getSnapshot().events.some(e=>e.deviceId===device&&e.sourceKey&&!e.signature&&e.upload.state==='pending')){
-        const table=await cards.load(origin,now());
-        if(link.get()!==core||core.getConsent()!=='granted'||core.getDeviceId()!==device||core.getServerOrigin()!==origin)return /** @type {const} */('withheld');
+        if(link.get()!==core||core.getConsent()!=='granted'||core.getServerOrigin()!==origin)return /** @type {const} */('withheld');
+        const table=loaded?.origin===origin?loaded.table:cards.current(origin,now());
+        if(!table&&!loaded)needCards(origin);
         if(table)try{await store.resolveCards(device,table,event=>{
           try{return signUsageEvent(core,event);}catch(error){throw error instanceof UsageError?error:new UsageError('CORE_UNAVAILABLE');}
         });}catch(error){
@@ -221,7 +234,15 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
     }catch(error){return error instanceof UsageError&&error.code==='INVALID_UPLOAD_RESULT'?await fail('UPLOAD_RESPONSE_INVALID',ids):persistenceFailure(ids);}
     failures=0;state='idle';lastError=null;nextAttemptAt=null;lastUploadAt=iso();return /** @type {const} */('uploaded');
   }
-  function runOnce(){const run=tail.then(runOnceRaw);tail=run.then(()=>{},()=>{});return run;}
+  async function runOnce(){
+    let origin=/** @type {string|null} */(null);
+    /** @param {Parameters<typeof runOnceRaw>[0]} loaded */
+    const queue=loaded=>{const run=tail.then(()=>runOnceRaw(loaded,value=>{origin=value;}));tail=run.then(()=>{},()=>{});return run;};
+    const first=await queue(null);
+    if(origin===null)return first;
+    const job=loadCards(origin),table=await job.done;
+    return table&&!job.stop.signal.aborted?await queue({origin,table}):first;
+  }
   /** Only the formally supplied safe error marks an unknown COMMIT. @param {Response} response */
   async function unknownCommit(response){return (await serverError(response)).unknown;}
   /** Reads a non-2xx body once. `code` is the server's C-USAGE error code when it is a token, so health can say what the

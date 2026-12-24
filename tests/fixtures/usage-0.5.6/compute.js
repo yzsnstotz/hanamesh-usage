@@ -1,0 +1,95 @@
+// Usage v0.5.6 src/core/compute.ts, compiled and never edited: what a downgraded client runs.
+import { createHash } from 'node:crypto';
+export const computeTokenFields = [
+    'inputTokens', 'cacheWriteTokens', 'cacheWrite5mTokens', 'cacheWrite1hTokens',
+    'cacheReadTokens', 'outputTokens', 'reasoningTokens',
+];
+const routeToken = /^[A-Za-z0-9][A-Za-z0-9_.:@+-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.:@+-]*)*$/;
+const providerToken = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
+const privateToken = /(?:^sk[-_]|^bearer[.:-]|(?:^|[/])sk[-_]|ghp_|github_pat_|xox[baprs]-|secret|password|api.?key|private.?key)/i;
+export function computeRouteId(value, maxLength) {
+    return typeof value === 'string' && value.length <= maxLength
+        && (maxLength === 64 ? providerToken : routeToken).test(value) && !privateToken.test(value);
+}
+export function tokenCount(value) {
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+export function computeKey(...identity) {
+    return createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+}
+/** Never add partial counts or merge different model tariffs. */
+export function sumComputeUsage(calls) {
+    const first = calls[0];
+    if (!first || !computeRouteId(first.provider, 64) || !computeRouteId(first.model, 128)
+        || calls.some(call => call.provider !== first.provider || call.model !== first.model))
+        return null;
+    const total = { ...first, calls: calls.length };
+    for (const field of computeTokenFields) {
+        let sum = 0;
+        for (const call of calls) {
+            const value = tokenCount(call[field]);
+            sum = sum === null || value === null ? null : tokenCount(sum + value);
+        }
+        total[field] = sum;
+    }
+    let exactTotal = 0;
+    for (const call of calls) {
+        const value = call.totalTokens ?? computeTokenTotal(call);
+        exactTotal = exactTotal === null || value === null ? null : tokenCount(exactTotal + value);
+    }
+    total.totalTokens = exactTotal;
+    total.promptTokens = minimumPromptTokens(calls);
+    return total.inputTokens === null || total.outputTokens === null ? null : total;
+}
+/** Sum of known parts, or null when any part is unreported (never filled with zero). */
+export function knownSum(...parts) {
+    let sum = 0;
+    for (const part of parts) {
+        const value = tokenCount(part);
+        if (value === null)
+            return null;
+        sum += value;
+    }
+    return tokenCount(sum);
+}
+/** Orchestration 12-13 (never over-count): the smallest single-request prompt among the event's requests, so a long-context
+ * tier applies only when every counted request crossed it. Each channel reader sets one request's `promptTokens` in its
+ * provider's native definition; unknown for any request means the event omits it. */
+function minimumPromptTokens(calls) {
+    let minimum = null;
+    for (const call of calls) {
+        const value = tokenCount(call.promptTokens);
+        if (value === null)
+            return null;
+        minimum = minimum === null ? value : Math.min(minimum, value);
+    }
+    return minimum;
+}
+/** Integer shares conserve tokens. A stable plugin order decides indivisible remainders. */
+export function splitComputeUsage(usage, hanaRefs) {
+    const targets = [...new Set(hanaRefs)].sort();
+    return targets.map((hanaRef, index) => {
+        const share = (count) => Math.floor(count / targets.length) + Number(index < count % targets.length);
+        const compute = { ...usage };
+        for (const field of computeTokenFields) {
+            const value = usage[field];
+            compute[field] = value === null ? null : share(value);
+        }
+        if (usage.cacheWrite5mTokens !== null && usage.cacheWrite1hTokens !== null
+            && usage.cacheWriteTokens === usage.cacheWrite5mTokens + usage.cacheWrite1hTokens) {
+            compute.cacheWriteTokens = share(usage.cacheWrite5mTokens) + share(usage.cacheWrite1hTokens);
+        }
+        if (usage.reasoningTokens !== null && usage.outputTokens !== null && usage.reasoningTokens <= usage.outputTokens) {
+            compute.outputTokens = share(usage.reasoningTokens) + share(usage.outputTokens - usage.reasoningTokens);
+        }
+        compute.totalTokens = computeTokenTotal(compute) ?? (usage.totalTokens == null ? null : share(usage.totalTokens));
+        return { hanaRef, compute };
+    });
+}
+/** Reasoning and cache lifetimes are subdivisions of buckets already counted here. */
+export function computeTokenTotal(usage) {
+    const counts = [usage.inputTokens, usage.cacheWriteTokens, usage.cacheReadTokens, usage.outputTokens];
+    if (counts.some(value => value === null))
+        return null;
+    return tokenCount(counts.reduce((sum, count) => sum + (count ?? 0), 0));
+}

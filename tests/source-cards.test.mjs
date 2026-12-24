@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {agentHome} from './fixtures/agent.mjs';
 import {installedPlugins} from '../src/agent/inventory.mjs';
-import {matchesCatalog} from '../src/agent/catalog.mjs';
+import {claudeKey,matchesCatalog} from '../src/agent/catalog.mjs';
 import {projectHook} from '../src/agent/project.mjs';
 import {AgentStore} from '../src/agent/store.mjs';
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
@@ -27,6 +27,43 @@ test('Claude binds the plugin entry to the observation, never to the market or a
  const store=new AgentStore(root);await store.record(fact,true);
  const [stored]=await store.rows();assert.equal(matchesCatalog(stored,item),true);
  assert.doesNotMatch(JSON.stringify(stored),/example|mono|plugins\/A/i);
+});
+test('Claude records its official directory on the install row, and relative plugins in several normal forms',async t=>{
+ const root=await agentHome(t,'hm-claude-forms-'),market=join(root,'plugins/marketplaces/site/.claude-plugin');
+ await mkdir(market,{recursive:true});
+ const json=(path,value)=>writeFile(join(root,path),JSON.stringify(value));
+ const key=async(row,{source,plugins,...manifest}={},name='tool',at='site')=>{
+  await json('plugins/known_marketplaces.json',{site:{source}});
+  await json('plugins/marketplaces/site/.claude-plugin/marketplace.json',{name:'site',plugins:plugins??[],...manifest});
+  await json('plugins/installed_plugins.json',{plugins:{[`${name}@${at}`]:[{installPath:join(root,'cache/tool'),...row}]}});
+  return (await installedPlugins('claude',root))[0].claudeSourceKey;
+ };
+ // Field and form taken from a real installed_plugins.json: `github.com/owner/repo#`, no such market on disk.
+ const directory=value=>key({directoryRepositoryKey:value},{},'tool','anthropic-plugin-directory');
+ assert.equal(await directory('github.com/Owner/Repo#'),claudeKey('owner/repo',null),'directory, repository root');
+ assert.equal(await directory('github.com/owner/repo#plugins/Tool'),claudeKey('owner/repo','plugins/Tool'),'directory, folder');
+ for(const value of ['gitlab.com/owner/repo#','github.com/owner/repo#../x',null])assert.equal(await directory(value),undefined,String(value));
+ const github={source:'github',repo:'Owner/Repo'},entry=source=>[{name:'tool',source}];
+ assert.equal(await key({directoryRepositoryKey:'github.com/real/one#'},{source:github,plugins:entry('./x')}),claudeKey('real/one',null),'the row comes before the market list');
+ // The next three forms follow Claude's documented market format; no local record of them was available.
+ for(const url of ['https://github.com/Owner/Repo.git','https://github.com/owner/repo','git@github.com:owner/repo.git'])
+  assert.equal(await key({},{source:{source:'git',url},plugins:entry('./plugins/tool')}),claudeKey('owner/repo','plugins/tool'),url);
+ assert.equal(await key({},{source:{source:'git',url:'https://gitlab.com/owner/repo.git'},plugins:entry('./plugins/tool')}),undefined);
+ assert.equal(await key({},{source:github,plugins:entry('.')}),claudeKey('owner/repo',null),'market root');
+ assert.equal(await key({},{source:github,plugins:entry('./')}),claudeKey('owner/repo',null));
+ for(const [pluginRoot,path] of [['./plugins','plugins/tool'],['plugins/','plugins/tool'],['./','tool'],['.','tool']])
+  assert.equal(await key({},{source:github,plugins:entry('tool'),metadata:{pluginRoot}}),claudeKey('owner/repo',path),pluginRoot);
+ assert.equal(await key({},{source:github,plugins:entry('tool')}),undefined,'a bare name needs pluginRoot');
+ assert.equal(await key({},{source:github,plugins:entry('tool'),metadata:{pluginRoot:'../out'}}),undefined);
+});
+test('calls recorded before sources were kept get one only from an install that is older than the call',async t=>{
+ const root=await agentHome(t,'hm-backlog-'),store=new AgentStore(root),key=claudeKey('owner/repo',null);
+ const facts=[['a','tool@site'],['b','late@site'],['c','unknown@site'],['d','two@site'],['e','gone@site'],['f','undated@site']];
+ for(const [n,pluginId] of facts)await store.record({factId:n.repeat(64),channel:'claude',pluginId,feature:'skill:run',success:true,occurredAt:'2026-12-20T00:00:00.000Z',disposition:'attributed'},true);
+ const install=(pluginId,installedAt,claudeSourceKey=key)=>({pluginId,installedAt,claudeSourceKey});
+ await store.recoverClaudeSources([install('tool@site','2026-12-01T00:00:00.000Z'),install('late@site','2026-12-21T00:00:00.000Z'),install('unknown@site','2026-12-01T00:00:00.000Z',null),
+  install('two@site','2026-12-01T00:00:00.000Z'),install('two@site','2026-12-01T00:00:00.000Z',claudeKey('other/repo',null)),install('undated@site')]);
+ assert.deepEqual((await store.rows()).map(row=>row.claudeSourceKey),[key,undefined,undefined,undefined,undefined,undefined]);
 });
 test('installed Git sources ignore package names, normalize refs and fail closed on absent or ambiguous identities',async()=>{
  const {sourceKey,cardTable}=await import('../lib/core/source-cards.js');
@@ -116,3 +153,19 @@ test('an unavailable table or signer keeps facts on the device and sends them on
  assert.deepEqual(actionsOf(await f.inventory.scan()),[]);
 });
 const actionsOf=result=>result.events.map(event=>event.action);
+test('a slow table never holds the send queue; switching off drops it',async t=>{
+ const {createUsageReporter}=await import('../lib/host/upload.js');
+ const f=await dshHost(t,shared('github:b/two'));await f.inventory.scan();
+ let consent='granted',asked=0,aborted=false;const sent=[];
+ const core={getConsent:()=>consent,getDeviceId:()=>device,getServerOrigin:()=>'https://usage.example',sign:()=>new Uint8Array(64),signRequest:async()=>({})};
+ const reporter=createUsageReporter({store:f.store,link:{get:()=>core},uploadIntervalMs:60000,uploadBatchSize:200,now:()=>clock,fetchImpl:(url,options)=>{
+  const path=new URL(url).pathname;
+  if(path==='/v1/usage/settings')return Promise.resolve(Response.json({version:1,uploadIntervalMs:60000,catalogRefreshMs:300000,backfillWindowDays:30,countUnconfirmedCalls:false}));
+  if(path==='/v1/indexer/dsh-catalog'){asked++;return new Promise((_,reject)=>options.signal.addEventListener('abort',()=>{aborted=true;reject(options.signal.reason);}));}
+  sent.push([options.method,path]);return Promise.resolve(Response.json({deletedEvents:0}));}});
+ const run=reporter.runOnce();
+ while(!asked)await new Promise(resolve=>setImmediate(resolve));
+ await reporter.drain();assert.equal(aborted,false,'the queue is free while the table loads');
+ consent='withheld';assert.equal(await reporter.withdraw(),'sent');assert.equal(aborted,true,'switching off ends the download at once');
+ await run;assert.deepEqual(sent.map(row=>row[0]),['DELETE']);assert.equal(asked,1);
+});

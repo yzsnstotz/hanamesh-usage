@@ -2,7 +2,8 @@ import {join} from 'node:path';
 import {mkdir,rm} from 'node:fs/promises';
 import {agentEventForFact,agentInstallEventForFact,agentSigningJSON} from '../core/agent-event.js';
 import {atomicJSON,readJSON} from './store.mjs';
-import {requestJSON} from './runtime.mjs';
+import {hostContext,requestJSON} from './runtime.mjs';
+import {installedPlugins} from './inventory.mjs';
 import {refreshAgentCatalog} from './remote-catalog.mjs';
 import {confirmedRevocation,stopRevoked} from './onboarding.mjs';
 import {collectAgentCompute} from './compute.mjs';
@@ -36,6 +37,11 @@ async function uploadCurrent(r,now,request,state){
   await r.store.prune(catalog.settings,now);
   await pruneSessions(r,now-catalog.settings.backfillWindowDays*86400000);
   await collectSkillUse(r,state.consent.changedAt);
+  if((await r.store.rows()).some(row=>row.channel==='claude'&&row.pluginId&&!row.claudeSourceKey&&!row.delivery)){
+    // Reading the inventory is optional here: a Claude file that cannot be read now must not stop other uploads.
+    const installed=await installedPlugins('claude',hostContext({...r.env,HANAMESH_AGENT_CHANNEL:'claude'}).home).catch(()=>[]);
+    await r.store.recoverClaudeSources(installed);
+  }
   const pending=await r.store.pending(catalog,now),eligible=await r.store.eligible(catalog,now);
   if(eligible.length===0 && !(await r.store.computeRows()).some(turn=>turn.events.some(row=>!row.delivery)))return {state:'idle',code:null,settings:catalog.settings};
   await r.call({operation:'register'});

@@ -57,12 +57,15 @@ export function cardTable(raw:unknown){
 /** One public snapshot per server. No device headers or local lookup parameters. */
 export function createCardCache(request:typeof fetch){
  let last:{origin:string;etag:string|null;table:ReturnType<typeof cardTable>;next:number}|undefined;
- return {async load(origin:string,now:number){
+ return {
+ /** The table already on hand, without a request. */
+ current:(origin:string,now:number)=>last?.origin===origin&&now<last.next?last.table:null,
+ async load(origin:string,now:number,signal?:AbortSignal){
   const previous=last?.origin===origin?last:undefined;
   if(previous&&now<previous.next)return previous.table;
   try{
    const response=await request(new URL('/v1/indexer/dsh-catalog',origin),{credentials:'omit',redirect:'error',
-    headers:previous?.etag?{'if-none-match':previous.etag}:{},signal:AbortSignal.timeout(10000)});
+    headers:previous?.etag?{'if-none-match':previous.etag}:{},signal:AbortSignal.any([AbortSignal.timeout(60000),...(signal?[signal]:[])])});
    if(response.status===304&&previous){previous.next=now+1200000;return previous.table;}
    if(response.status!==200)throw Error('DSH_CATALOG_UNAVAILABLE');
    const table=cardTable(await response.json());
