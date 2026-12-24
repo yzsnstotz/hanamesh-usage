@@ -29,6 +29,7 @@ test('USAGE02-V1 default production transport has no verification capability or 
       [`${root}/panel`,['GET']],
       [`${root}/panel/remote`,['GET']],
       [`${root}/panel/contributions`,['GET']],
+      [`${root}/panel/plugin-errors`,['POST']],
     ]);
     assert.equal((await h.request(base)).status,404);
     assert.equal((await h.request(`${base}/call`,{method:'POST',body:{call:'record',input:fact,verification:true}})).status,404);
