@@ -53,7 +53,7 @@ test('read-only authenticated panel route exposes independent statuses and rejec
   const panelPath='/api/hanamesh/usage/panel',contributionPath=panelPath+'/contributions';
   function request(suffix='',method='GET',path=panelPath){return routes.get(path).fetch(new Request('http://127.0.0.1'+path+suffix,{method}));}
   try{
-    assert.deepEqual([...routes.keys()].filter(path=>path.startsWith(panelPath)),[panelPath,panelPath+'/remote',contributionPath]);
+    assert.deepEqual([...routes.keys()].filter(path=>path.startsWith(panelPath)),[panelPath,panelPath+'/remote',contributionPath,panelPath+'/plugin-errors']);
     assert.deepEqual(routes.get(contributionPath).methods,['GET']);
     assert.equal((await request('','POST',contributionPath)).status,405);
     for(const query of ['?cursor=bad','?principalId=someone','?cursor=1796342400000~next&cursor=1796342400000~other'])

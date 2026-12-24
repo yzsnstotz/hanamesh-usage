@@ -43,7 +43,7 @@ function parseEventFilter(url) {
  */
 export function mountTransport(ctx, api) {
   const base = '/api/hanamesh/usage';
-  for (const [path,method] of [[base,'GET'],[`${base}/view`,'GET'],[`${base}/export`,'POST'],[`${base}/health`,'GET'],[`${base}/events`,'GET'],[`${base}/panel`,'GET'],[`${base}/panel/remote`,'GET'],[`${base}/panel/contributions`,'GET']]) {
+  for (const [path,method] of [[base,'GET'],[`${base}/view`,'GET'],[`${base}/export`,'POST'],[`${base}/health`,'GET'],[`${base}/events`,'GET'],[`${base}/panel`,'GET'],[`${base}/panel/remote`,'GET'],[`${base}/panel/contributions`,'GET'],[`${base}/panel/plugin-errors`,'POST']]) {
     const dispose = ctx.connection.fetch.register({
       path: /** @type {string} */ (path), methods: [/** @type {'GET'|'POST'} */ (method)], requestBody: 'buffered',
       fetch: async request => {
@@ -56,6 +56,13 @@ export function mountTransport(ctx, api) {
             const cursor=url.searchParams.get('cursor');
             if(params.length>1||(params.length===1&&(!cursor||cursor.length>4096||!/^\d+~[^~]+$/.test(cursor))))throw new UsageError('INVALID_FILTER');
             return new Response(JSON.stringify(await api.contributions(cursor,request.signal)),{headers});
+          }
+          if(path===`${base}/panel/plugin-errors`){
+            // A page of another site cannot send this header or type without a preflight, which nothing here answers.
+            if([...url.searchParams].length!==0||request.headers.get('x-hanamesh-client')!=='usage-v1'||request.headers.get('content-type')!=='application/json')throw new UsageError('INVALID_FILTER');
+            const body=await request.json().catch(()=>null);
+            if(body===null||typeof body!=='object'||Object.keys(body).join()!=='noticeVersion'||body.noticeVersion!==null&&typeof body.noticeVersion!=='string')throw new UsageError('INVALID_FILTER');
+            return new Response(JSON.stringify(await api.choosePluginErrors(body.noticeVersion)),{headers});
           }
           if(path===`${base}/panel/remote`){
             if([...url.searchParams].length!==0)throw new UsageError('INVALID_FILTER');
@@ -83,8 +90,8 @@ export function mountTransport(ctx, api) {
           if (path === `${base}/export`) return new Response(JSON.stringify(result), { headers:{...headers,'content-disposition':'attachment; filename="hanamesh-usage.json"'} });
           return new Response(JSON.stringify({ ...result, health:api.health() }), { headers });
         } catch (error) {
-          const code = error instanceof UsageError && ['EXPORT_DISABLED','INVALID_FILTER'].includes(error.code) ? error.code : 'USAGE_UNAVAILABLE';
-          return new Response(JSON.stringify({error:code}), { status:code === 'EXPORT_DISABLED' ? 403 : code === 'INVALID_FILTER' ? 400 : 503, headers });
+          const code = error instanceof UsageError && ['EXPORT_DISABLED','INVALID_FILTER','PLUGIN_ERROR_NOTICE_CHANGED'].includes(error.code) ? error.code : 'USAGE_UNAVAILABLE';
+          return new Response(JSON.stringify({error:code}), { status:code === 'EXPORT_DISABLED' ? 403 : code === 'INVALID_FILTER' || code === 'PLUGIN_ERROR_NOTICE_CHANGED' ? 400 : 503, headers });
         }
       },
     });

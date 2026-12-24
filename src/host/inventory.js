@@ -1,7 +1,7 @@
 // @ts-check
 import {bundleSourceKey} from '../core/source-cards.js';
 import {randomBytes} from 'node:crypto';
-import {createUsageEvent,eventIdForLoader,eventNonceFromBytes,validLoaderReference,UsageError} from '../core/index.js';
+import {hostRequirement,createUsageEvent,eventIdForLoader,eventNonceFromBytes,validLoaderReference,UsageError} from '../core/index.js';
 import {signUsageEvent} from './core-link.js';
 import {bundleAvailability} from './bundle-compat.js';
 
@@ -44,12 +44,14 @@ function skipReason(bundle,availability){
  *  inventoryIntervalMs:number,
  *  now?: ()=>number,
  *  note?: (code:string)=>void,
+ *  onProblem?: (problem:{errorCode:string,sourceKey?:string})=>Promise<boolean>,
  * }} options
  */
-export function createInventory({ctx,store,link,inventoryIntervalMs,now=Date.now,note=()=>{}}){
+export function createInventory({ctx,store,link,inventoryIntervalMs,now=Date.now,note=()=>{},onProblem=async()=>false}){
   const host=/** @type {{get?(name:string):unknown}} */(/** @type {unknown} */(ctx));
   let tail=Promise.resolve(),lastScanAt=/** @type {string|null} */(null),lastError=/** @type {string|null} */(null),lastFailureKind=/** @type {string|null} */(null),closed=false;
-  /** @type {{name:string|null,reason:string}[]} */let lastSkipped=[];
+  /** @type {import('./contracts.js').SkippedPlugin[]} */let lastSkipped=[];
+  /** Load failures already reported by this run; the scan repeats every few minutes. */const reported=new Set();
   /** @type {ReturnType<typeof setInterval>|null} */let timer=null;
   const on=/** @type {(name:string,listener:(...args:any[])=>void)=>()=>void} */(ctx.on.bind(ctx));
   const stops=[on('loader/config-update',()=>{backgroundScan();}),on('plugin-manager/changed',()=>{backgroundScan();}),
@@ -68,7 +70,7 @@ export function createInventory({ctx,store,link,inventoryIntervalMs,now=Date.now
     const bundles=await source.listBundles();
     if(!Array.isArray(bundles))throw new UsageError('INVENTORY_FAILED');
     const acceptedItems=(store.getSnapshot().inventory.last?.items??[]).filter(item=>item.entryId.startsWith(BUNDLE_ENTRY));
-    /** @type {{name:string|null,reason:string}[]} */const skipped=[];const carried=new Set();
+    /** @type {import('./contracts.js').SkippedPlugin[]} */const skipped=[];const carried=new Set();
     const scannedAt=new Date(now()).toISOString(),items=[];
     /** Names the profile declares (installed), readable or not: an unreadable declared bundle is not a removal. */
     const declared=new Set(), bundled=new Map();
@@ -83,7 +85,14 @@ export function createInventory({ctx,store,link,inventoryIntervalMs,now=Date.now
       if(typeof bundle.name==='string')declared.add(bundle.name);
       // availability 'missing' (files unreadable, e.g. while pnpm rewrites node_modules) is unreadable, not uninstalled.
       if(availability!=='profile'||bundle.error!==undefined||typeof bundle.version!=='string'||!versionPattern.test(bundle.version)||!validLoaderReference(bundle.name,bundle.version)){
-        note('INVENTORY_ENTRY_UNREADABLE');skipped.push({name:typeof bundle.name==='string'?bundle.name:null,reason:skipReason(bundle,availability)});
+        note('INVENTORY_ENTRY_UNREADABLE');const reason=skipReason(bundle,availability),host=hostRequirement(bundle.error);
+        skipped.push({name:typeof bundle.name==='string'?bundle.name:null,reason,...(host?{host}:{})});
+        // Only an error DSH reported is a failure; files that are missing for a moment are not.
+        const seen=`${bundle.name}\0${reason}`;
+        if(bundle.error!==undefined&&typeof bundle.name==='string'&&!reported.has(seen)){
+          const key=bundleSourceKey(bundles,bundle.name);
+          if(await onProblem({errorCode:host?.tooOld?'HOST_TOO_OLD':'UNKNOWN',...(key?{sourceKey:key}:{})}))reported.add(seen);
+        }
         // One unreadable bundle is skipped, never the whole scan. It cannot prove that a previously accepted install
         // was removed, so its accepted record is carried forward unchanged (no install or uninstall event).
         if(typeof bundle.name==='string')for(const item of acceptedItems)if(item.hanaRef===bundle.name){items.push({...item});carried.add(item.hanaRef);}

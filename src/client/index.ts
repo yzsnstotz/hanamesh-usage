@@ -125,6 +125,20 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "table.status":"状态",
     "page.label":"HanaMesh 使用记录",
     "nav.label":"使用记录",
+    "errors.title":"插件报错",
+    "errors.body":"插件安装、升级、加载、上报或绑定出错时，把错误报给 HanaMesh，帮我们修好它。只报这几样：错误类别、出错的步骤、DSH 版本、HanaMesh 版本、系统（Mac、Windows 或 Linux）、发生在哪个小时、次数；能认出是目录里的哪个插件时，加上它的目录编号。随报告带上设备编号和签名。不报错误原文、对话、文件路径、仓库地址、命令、账号名和机器名。",
+    "errors.stopNote":"停止后，没发出的会删掉，不再上报。已经发出的，要关闭上面的使用记录才会删除。",
+    "errors.confirm":"我看过了，开始上报",
+    "errors.stop":"停止上报插件报错",
+    "errors.on":"● 正在上报插件报错",
+    "errors.failed":"没有保存成功，设置没有改变。请再试一次。",
+    "errors.unavailable":"现在不能上报插件报错，使用记录和积分不受影响。更新 HanaMesh 后再看。",
+    "errors.problems":"没能加载的插件",
+    "errors.hostOld":"DSH 版本太旧。它需要 DSH {required}，你现在是 {running}。请先升级 DSH。",
+    "errors.hostOther":"DSH 版本对不上。它需要 DSH {required}，你现在是 {running}。请看这个插件有没有新版本。",
+    "errors.missing":"插件文件暂时读不到。稍后刷新；还是这样，请在 DSH 的「插件」页重装。",
+    "errors.unknown":"没认出原因，代号 {code}。请重启 DSH；还是这样，请在 DSH 的「插件」页重装。",
+    "reason.unknown":"没认出原因，代号 {code}",
   },
   en:{
     "upload.healthy":"● Uploads operating normally",
@@ -216,6 +230,20 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "table.status":"Status",
     "page.label":"HanaMesh usage",
     "nav.label":"Usage",
+    "errors.title":"Plugin errors",
+    "errors.body":"When a plugin fails to install, upgrade, load, upload or link, report the error to HanaMesh so we can fix it. Only these are sent: the kind of error, the step that failed, the DSH version, the HanaMesh version, the system (Mac, Windows or Linux), the hour it happened and how many times; and the catalog ID when the plugin is one in our catalog. Each report carries the device ID and signature. Error text, conversations, file paths, repository addresses, commands, account names and computer names are never sent.",
+    "errors.stopNote":"Stopping deletes what has not been sent and ends reporting. Reports already sent are deleted when you turn off usage recording above.",
+    "errors.confirm":"I have read this. Start reporting",
+    "errors.stop":"Stop reporting plugin errors",
+    "errors.on":"● Reporting plugin errors",
+    "errors.failed":"That was not saved, and nothing changed. Try again.",
+    "errors.unavailable":"Plugin errors can't be reported right now. Usage records and points are not affected. Check again after updating HanaMesh.",
+    "errors.problems":"Plugins that did not load",
+    "errors.hostOld":"DSH is too old. This plugin needs DSH {required}; you have {running}. Update DSH first.",
+    "errors.hostOther":"The DSH version does not match. This plugin needs DSH {required}; you have {running}. Check for a newer version of the plugin.",
+    "errors.missing":"The plugin's files can't be read right now. Refresh later; if it stays, reinstall it on the DSH Plugins page.",
+    "errors.unknown":"Cause not recognized, code {code}. Restart DSH; if it stays, reinstall the plugin on the DSH Plugins page.",
+    "reason.unknown":"Cause not recognized, code {code}",
   },
 };
 const LOCALE_NS='hanamesh.usage';
@@ -278,11 +306,14 @@ export interface UsageRecordsSnapshot {
   deviceId:string|null;consent:HealthSnapshot['consent'];core:HealthSnapshot['core'];total:number;
   outbox:{state:HealthSnapshot['outbox']['state'];pending:number;sent:number;duplicate:number;rejected:number;lastUploadAt:string|null;nextAttemptAt:string|null;lastError:string|null;backfillWindowDays:number|null};
   rows:UsageRecordRow[];
+  pluginErrors:PluginErrorChoice;problems:PluginProblem[];
 }
+export interface PluginErrorChoice {available:boolean;noticeVersion:string;confirmed:boolean}
+export interface PluginProblem {name:string;reason:string;host:{required:string;running:string;tooOld:boolean}|null}
 /** Action and server reason texts live in usageMessages. Unknown tokens are shown as-is rather than hidden. */
 const known=(prefix:string,code:string):string|null=>Object.hasOwn(usageMessages.zh,`${prefix}.${code}`)?t(`${prefix}.${code}`):null;
 const actionLabel=(action:UsageRecordRow['action']):string=>t(`action.${action}`);
-export const usageReason=(code:string|null):string=>{if(code===null)return '';const http=/^UPLOAD_HTTP_(\d{3})$/.exec(code);if(http)return t('reason.uploadHttp',{status:http[1]});const own=code.includes(':')?code.slice(code.indexOf(':')+1):code;return known('reason',own)??known('reason',code)??own;};
+export const usageReason=(code:string|null):string=>{if(code===null)return '';const http=/^UPLOAD_HTTP_(\d{3})$/.exec(code);if(http)return t('reason.uploadHttp',{status:http[1]});const own=code.includes(':')?code.slice(code.indexOf(':')+1):code;return known('reason',own)??known('reason',code)??t('reason.unknown',{code:own});};
 export function uploadText(row:UsageRecordRow,note?:string,backfillWindowDays:number|null=null):string {
   if(row.upload==='sent'||row.upload==='duplicate')return note?t('upload.receivedNote',{note:known('note',note)??note}):t('upload.received');
   if(row.upload==='rejected'){
@@ -294,6 +325,40 @@ export function uploadText(row:UsageRecordRow,note?:string,backfillWindowDays:nu
     return t('upload.noAction',{reason});
   }
   return row.code?t('upload.pendingReason',{reason:usageReason(row.code)}):t('upload.pending');
+}
+function pluginErrorChoice(value:unknown):PluginErrorChoice {
+  return object(value)&&typeof value.noticeVersion==='string'?{available:value.available===true,noticeVersion:value.noticeVersion,confirmed:value.confirmed===true}:{available:false,noticeVersion:'',confirmed:false};
+}
+function pluginProblems(inventory:unknown):PluginProblem[] {
+  const rows=object(inventory)&&Array.isArray(inventory.skipped)?inventory.skipped:[];
+  return rows.filter(row=>object(row)&&typeof row.name==='string'&&typeof row.reason==='string').map(row=>({name:row.name,reason:row.reason,
+    host:object(row.host)&&typeof row.host.required==='string'&&typeof row.host.running==='string'?{required:row.host.required,running:row.host.running,tooOld:row.host.tooOld===true}:null}));
+}
+/** Why a plugin did not load and what to do next, in one line. */
+export function problemText(problem:PluginProblem):string {
+  if(problem.host)return t(problem.host.tooOld?'errors.hostOld':'errors.hostOther',{required:problem.host.required,running:problem.host.running});
+  return problem.reason==='missing'?t('errors.missing'):t('errors.unknown',{code:problem.reason});
+}
+export async function choosePluginErrors(noticeVersion:string|null):Promise<PluginErrorChoice> {
+  const response=await usageFetch('api/hanamesh/usage/panel/plugin-errors',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','X-HanaMesh-Client':'usage-v1'},body:JSON.stringify({noticeVersion})});
+  if(!response.ok)throw new Error('PLUGIN_ERRORS_NOT_SAVED');
+  const choice=pluginErrorChoice(await readJson(response));
+  if(choice.confirmed!==(noticeVersion!==null))throw new Error('PLUGIN_ERRORS_NOT_SAVED');
+  return choice;
+}
+export function PluginErrors({granted,choice,problems}:{granted:boolean;choice:PluginErrorChoice;problems:PluginProblem[]}) {
+  const [state,setState]=useState(choice),[busy,setBusy]=useState(false),[failed,setFailed]=useState(false);
+  useEffect(()=>{setState(choice);},[choice]);
+  if(!granted&&!problems.length)return null;
+  const choose=async(version:string|null)=>{setBusy(true);setFailed(false);try{setState(await choosePluginErrors(version));}catch{setFailed(true);}finally{setBusy(false);}};
+  return h('section',{className:'hm-usage-card','data-hanamesh-plugin-errors':granted&&state.confirmed?'on':'off'},
+    h('h2',null,t('errors.title')),
+    problems.length?h('div',null,h('b',null,t('errors.problems')),h('ul',null,...problems.map(problem=>h('li',{key:problem.name},h('b',null,problem.name),' ',problemText(problem))))):null,
+    !granted?null:!state.available?h('p',null,t('errors.unavailable')):h('div',null,
+      h('p',null,t('errors.body')),h('p',null,t('errors.stopNote')),
+      state.confirmed?h('p',{role:'status'},t('errors.on')):null,
+      h('button',{type:'button',disabled:busy,onClick:()=>void choose(state.confirmed?null:state.noticeVersion)},t(state.confirmed?'errors.stop':'errors.confirm')),
+      failed?h('p',{role:'alert'},t('errors.failed')):null));
 }
 async function fetchUsageRecords(signal:AbortSignal):Promise<UsageRecordsSnapshot> {
   const response=await usageFetch('api/hanamesh/usage/panel',{method:'GET',credentials:'same-origin',cache:'no-store',signal});
@@ -313,7 +378,8 @@ async function fetchUsageRecords(signal:AbortSignal):Promise<UsageRecordsSnapsho
       backfillWindowDays:object(o.settings)&&typeof o.settings.backfillWindowDays==='number'&&Number.isSafeInteger(o.settings.backfillWindowDays)&&o.settings.backfillWindowDays>=0?o.settings.backfillWindowDays:null},
     rows:value.events.map(event=>({eventId:event.eventId as string,hanaRef:event.hanaRef as string,action:event.action as UsageRecordRow['action'],tokens:typeof event.tokens==='number'?event.tokens:null,occurredAt:event.occurredAt as string,
       upload:(event.upload as {state:UsageRecordRow['upload']}).state,code:(event.upload as {code:string|null}).code}))
-      .sort((a,b)=>b.occurredAt.localeCompare(a.occurredAt))};
+      .sort((a,b)=>b.occurredAt.localeCompare(a.occurredAt)),
+    pluginErrors:pluginErrorChoice(value.pluginErrors),problems:pluginProblems(value.inventory)};
 }
 async function fetchContributionPage(cursor:string|null,signal:AbortSignal):Promise<ContributionPage|null> {
   const query=cursor===null?'':'?'+new URLSearchParams({cursor});
@@ -427,6 +493,7 @@ export function UsageRecords({revision=0,requestConsent,onChanged}:{revision?:nu
       granted?h('dl',{className:'hm-usage-metrics'},...[['total',snapshot.total],['received',o.sent+o.duplicate],['pending',o.pending],['rejected',o.rejected]].map(([key,count])=>
         h('div',{key},h('dt',null,t(`metric.${key}`)),h('dd',null,Number(count).toLocaleString(language())),
           key==='rejected'?h('details',null,h('summary',null,t('metric.why')),h('p',null,t('reasons.footnote'))):null))):null),
+    h(PluginErrors,{granted,choice:snapshot.pluginErrors,problems:snapshot.problems}),
     granted?h(ContributionTable,{revision}):null,
     granted?h('details',{className:'hm-usage-card'},
         h('summary',null,t('detail.title',{count:snapshot.total})),

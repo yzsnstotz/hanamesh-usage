@@ -8,6 +8,7 @@ import { signUsageEvent } from './core-link.js';
 import { mountTransport } from './transport.js';
 import { createRecordSeat } from './record.js';
 import { createUsageReporter } from './upload.js';
+import { createPluginErrors } from './plugin-errors.js';
 import { createInventory } from './inventory.js';
 import { commandPackage } from './command-source.js';
 import { mountCommandFacts } from './command-facts.js';
@@ -24,8 +25,9 @@ import { readContributions } from './contributions.js';
  * @param {Required<import('./contracts.js').Config>} config
  * @param {{status(): 'absent'|'incompatible'|'present',get(): import('./core-link.js').CoreService|null,onChange(listener:(status:'absent'|'incompatible'|'present',core:import('./core-link.js').CoreService|null)=>void):()=>void,close():void}} coreLink
  * @param {(accept:(fact:unknown)=>void)=>ReturnType<typeof mountCommandFacts>} [commandSource]
+ * @param {{global:import('../core/index.js').PluginErrorPort,close():Promise<void>,facts:import('../core/index.js').PluginErrorFacts}|null} [errorDomain]
  */
-export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSource = accept=>mountCommandFacts(ctx,accept,config.maxPending)) {
+export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSource = accept=>mountCommandFacts(ctx,accept,config.maxPending), errorDomain = null) {
   const eventRetentionDays=config.eventRetentionDays??DEFAULT_EVENT_RETENTION_DAYS,queryLimit=config.queryLimit??DEFAULT_QUERY_LIMIT;
   const store = new UsageStore(domain.global, config.maxRecords, queryLimit);
   const eventStore = new EventStore(eventDomain.global, config.maxEvents, Date.now, eventRetentionDays, queryLimit);
@@ -219,30 +221,33 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
     const {mountPagesRemote}=await import('./pages-remote.js');
     return mountPagesRemote(child,pages);
   });
-  const reporter=createUsageReporter({store:eventStore,link:coreLink,uploadIntervalMs:config.uploadIntervalMs,uploadBatchSize:config.uploadBatchSize});
-  const inventory=createInventory({ctx,store:eventStore,link:coreLink,inventoryIntervalMs:config.inventoryIntervalMs,note:code=>note(new UsageError(code))});
+  const reporter=createUsageReporter({store:eventStore,link:coreLink,uploadIntervalMs:config.uploadIntervalMs,uploadBatchSize:config.uploadBatchSize,onProblem:errorCode=>{void errors.report({errorCode,stage:'upload'});}});
+  const errors=createPluginErrors({global:errorDomain?.global??null,link:coreLink,facts:errorDomain?.facts??{hostVersion:null,pluginVersion:null,os:'linux'},settings:()=>reporter.health().settings,cards:reporter.cardTable});
+  const inventory=createInventory({ctx,store:eventStore,link:coreLink,inventoryIntervalMs:config.inventoryIntervalMs,note:code=>note(new UsageError(code)),onProblem:problem=>errors.report({...problem,stage:'load'})});
   /** @type {(()=>void)|null} */let stopConsent=null;
   /** @param {'absent'|'incompatible'|'present'} status @param {import('./core-link.js').CoreService|null} core */
   const attachCore=(status,core)=>{
     consentEpoch++;tools.reset();pages.revoke();stopConsent?.();stopConsent=null;
-    if(status!=='present'||core===null){reporter.stop();return;}
+    if(status!=='present'||core===null){reporter.stop();errors.stop();return;}
     const discardRetired=()=>core.isDeviceRetired?eventStore.discardRetiredDevices(core.isDeviceRetired):Promise.resolve();
     stopConsent=core.onConsentChange((state,changedAt)=>{
-      consentEpoch++;tools.reset();pages.revoke();if(state==='withheld')reporter.stop();accepted++;
+      consentEpoch++;tools.reset();pages.revoke();if(state==='withheld'){reporter.stop();errors.stop();}accepted++;
       const deviceId=coreState().deviceId;
       const revoked=!!deviceId&&core.isDeviceRetired?.(deviceId);
       jobs=jobs.then(async()=>{
+        // Unsent error reports go first, then the server is told that usage is off.
+        if(revoked||state==='withheld')await errors.clear();
         if(revoked){await reporter.drain();await discardRetired();return;}
         if(state==='withheld'){await reporter.withdraw(changedAt,deviceId);return;}
         await discardRetired();
         await eventStore.signPending(event=>signUsageEvent(core,event));
         try{await inventory.scan();}catch{note(new UsageError('INVENTORY_FAILED'));}
-        await reporter.grant();
+        await reporter.grant();errors.start();
       }).catch(error=>note(error));
     });
     // A scan that ran before Core attached recorded the inventory without events; with consent already granted, rescan
     // so current profile installs become reportable (same as on a later grant).
-    jobs=jobs.then(async()=>{await discardRetired();await eventStore.signPending(event=>signUsageEvent(core,event));if(core.getConsent()==='granted'){try{await inventory.scan();}catch{note(new UsageError('INVENTORY_FAILED'));}}reporter.start();}).catch(error=>note(error));
+    jobs=jobs.then(async()=>{if(core.getConsent()==='granted')errors.start();else await errors.clear();await discardRetired();await eventStore.signPending(event=>signUsageEvent(core,event));if(core.getConsent()==='granted'){try{await inventory.scan();}catch{note(new UsageError('INVENTORY_FAILED'));}}reporter.start();}).catch(error=>note(error));
   };
   const stopCore=coreLink.onChange(attachCore);attachCore(coreLink.status(),coreLink.get());
   const api = {
@@ -272,13 +277,17 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
     remote: () => reporter.readRemote(),
     /** @type {import('./contracts.js').UsageService['contributions']} */
     contributions: (cursor,signal) => readContributions(coreLink.get(),cursor,fetch,Date.now,signal),
-    panel: () => projectUsagePanel(api.health(),eventStore.getSnapshot().events,coreLink.get(),{eventRetentionDays,queryLimit,maxQueryLimit:MAX_QUERY_LIMIT}),
+    panel: () => projectUsagePanel(api.health(),eventStore.getSnapshot().events,coreLink.get(),{eventRetentionDays,queryLimit,maxQueryLimit:MAX_QUERY_LIMIT},errors.state()),
+    /** @type {import('./contracts.js').UsageService['reportPluginError']} */
+    reportPluginError: input => errors.report({errorCode:input?.errorCode,stage:input?.stage,hanaId:input?.hanaId}),
+    /** @type {import('./contracts.js').UsageService['choosePluginErrors']} */
+    choosePluginErrors: notice => errors.choose(notice),
     health: () => {
       if(closing)throw new UsageError('USAGE_UNAVAILABLE');
       const current=coreState(),outbox=reporter.health(),{available,source,lastScanAt,lastError,failureKind,skipped,detail}=inventory.health();
       return { pending: pending.size, recoveryComplete, failures: { ...failures }, consent:current.consent, core:coreLink.status(), deviceId:current.deviceId, outbox, withdrawal:eventStore.getSnapshot().withdrawal, inventory:{available,source,lastScanAt,lastError,failureKind,skipped,detail}, filtered:{...filtered} };
     },
-    async drain() { await jobs; await inventory.drain(); await reporter.drain(); await store.drain(); await eventStore.drain(); },
+    async drain() { await jobs; await inventory.drain(); await reporter.drain(); await errors.drain(); await store.drain(); await eventStore.drain(); },
     async reconcile() {
       if (closing) throw new UsageError('STORE_CLOSED');
       const run = jobs.then(async () => {
@@ -312,9 +321,9 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
     async close() {
       if (closing) return;
       closing = true;
-      stopEvent(); stopCreated();tools.close();commandFacts.close();pages.close();await stopPages.dispose();stopCore();stopConsent?.();reporter.stop();coreLink.close();
-      try { await jobs; await inventory.close(); await reporter.drain(); await store.close(); await eventStore.drain(); }
-      finally { await Promise.all([domain.close(),eventDomain.close()]); }
+      stopEvent(); stopCreated();tools.close();commandFacts.close();pages.close();await stopPages.dispose();stopCore();stopConsent?.();reporter.stop();errors.stop();coreLink.close();
+      try { await jobs; await inventory.close(); await reporter.drain(); await errors.drain(); await store.close(); await eventStore.drain(); }
+      finally { await Promise.all([domain.close(),eventDomain.close(),errorDomain?.close()]); }
     },
   };
 }

@@ -1,15 +1,16 @@
 // @ts-check
 import { createPublicKey, verify } from 'node:crypto';
-import { signingJSON, validTargetRef, DEFAULT_EVENT_RETENTION_DAYS, DEFAULT_QUERY_LIMIT, MAX_QUERY_LIMIT } from '../core/index.js';
+import { PLUGIN_ERROR_NOTICE, signingJSON, validTargetRef, DEFAULT_EVENT_RETENTION_DAYS, DEFAULT_QUERY_LIMIT, MAX_QUERY_LIMIT } from '../core/index.js';
 
 /** Read-only projection: one device, no signatures/nonces or raw source contents.
  * @param {import('./contracts.js').HealthSnapshot} health
  * @param {import('../core/index.js').UsageEvent[]} events
  * @param {import('./core-link.js').CoreService|null} core
  * @param {import('./contracts.js').UsagePolicy} [policy]
+ * @param {import('./contracts.js').PluginErrorState} [pluginErrors]
  * @returns {import('./contracts.js').PanelSnapshot}
  */
-export function projectUsagePanel(health, events, core, policy={eventRetentionDays:DEFAULT_EVENT_RETENTION_DAYS,queryLimit:DEFAULT_QUERY_LIMIT,maxQueryLimit:MAX_QUERY_LIMIT}) {
+export function projectUsagePanel(health, events, core, policy={eventRetentionDays:DEFAULT_EVENT_RETENTION_DAYS,queryLimit:DEFAULT_QUERY_LIMIT,maxQueryLimit:MAX_QUERY_LIMIT}, pluginErrors={available:false,noticeVersion:PLUGIN_ERROR_NOTICE,confirmed:false}) {
   let principalId=null, key=null;
   if(core!==null){
     try {const session=core.getSession();if(session.deviceId===health.deviceId&&validTargetRef(session.principalId))principalId=session.principalId;} catch {}
@@ -26,7 +27,7 @@ export function projectUsagePanel(health, events, core, policy={eventRetentionDa
     policy:{...policy},
     subject:{deviceId:health.deviceId,principalId,reason:health.deviceId===null?'DEVICE_UNAVAILABLE':principalId===null?'PRINCIPAL_UNAVAILABLE':null},
     consent:health.consent,core:health.core,total:scoped.length,withdrawal:health.withdrawal??null,
-    outbox:{...health.outbox,pending:scoped.filter(e=>e.upload.state==='pending').length,sent:scoped.filter(e=>e.upload.state==='sent').length,duplicate:scoped.filter(e=>e.upload.state==='duplicate').length,rejected:scoped.filter(e=>e.upload.state==='rejected').length},failures:{...health.failures},inventory:{...health.inventory},filtered:{...health.filtered},
+    outbox:{...health.outbox,pending:scoped.filter(e=>e.upload.state==='pending').length,sent:scoped.filter(e=>e.upload.state==='sent').length,duplicate:scoped.filter(e=>e.upload.state==='duplicate').length,rejected:scoped.filter(e=>e.upload.state==='rejected').length},failures:{...health.failures},inventory:{...health.inventory},filtered:{...health.filtered},pluginErrors:{...pluginErrors},
     events:scoped.map(event=>{
       /** @type {import('./contracts.js').PanelEvent['signature']} */
       let signature={state:'unknown',code:event.signature===null?'SIGNATURE_MISSING':'SIGNER_KEY_UNAVAILABLE'};

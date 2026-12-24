@@ -60,6 +60,7 @@ Usage reads the reporting address from Core. The suite defaults to `api.hanamesh
 - Each event includes a device ID, plugin reference, action, time, event ID, nonce and signature. It may also identify the source plugin and target app or session.
 - A usage receipt can include the provider, model and call count. Related compute events carry their own provider, model and call count. They can also include the DSH channel, the linked use event ID and counts for input, output, cache and reasoning tokens. From 0.5.3, they can include the smallest prompt size, in tokens, among the related requests. This is a number, not prompt text.
 - These event fields exclude prompts, replies, file contents and credentials. Local session summaries stay on this device.
+- Plugin error reports are off until you confirm their explanation on the Usage page, and need usage recording to be on. A report holds an error type, the step that failed, the DSH and HanaMesh versions, the system (Mac, Windows or Linux), the hour, a count and, when it is known, the plugin's catalog ID. It never holds error text, paths, repository addresses, commands or names. Repeats in one hour are one report, with at most 50 a day per device. Stopping deletes what has not been sent.
 - Reading server records and contributions uses signed requests that can include a device ID, time window or page cursor. Withdrawal sends a signed deletion request for this device.
 
 <details>

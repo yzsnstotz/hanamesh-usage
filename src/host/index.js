@@ -1,9 +1,10 @@
 // @ts-check
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain';
 import { z } from 'zod';
-import { UsageError, isSnapshot, validateEventSnapshot, retireLegacyPendingNonces, DEFAULT_EVENT_RETENTION_DAYS, DEFAULT_QUERY_LIMIT, validateRetentionDays, validateQueryLimit, initialEventSources, validateEventSources, withEventSources } from '../core/index.js';
+import { UsageError, isSnapshot, validateEventSnapshot, retireLegacyPendingNonces, DEFAULT_EVENT_RETENTION_DAYS, DEFAULT_QUERY_LIMIT, validateRetentionDays, validateQueryLimit, initialEventSources, validateEventSources, withEventSources, initialPluginErrors, validatePluginErrors } from '../core/index.js';
 import { createCoreLink } from './core-link.js';
 import { mountUsage } from './mount.js';
+import { pluginErrorFacts } from './plugin-errors.js';
 import { mountCommandFacts } from './command-facts.js';
 
 export const name = 'hanamesh-usage';
@@ -30,6 +31,12 @@ const eventSourcesSchema = z.custom;
 export const usageEventSourcesDomainSpec = defineDomain({
   name:'hanamesh_usage_event_sources',version:1,layout:'single',tables:{},
   global:{schema:eventSourcesSchema(value => { try { validateEventSources(value); return true; } catch { return false; } }),initial:initialEventSources()},
+});
+/** @type {(check: (input: unknown) => boolean) => import('zod').ZodType<import('../core/index.js').PluginErrorSnapshot>} */
+const pluginErrorsSchema = z.custom;
+export const usagePluginErrorsDomainSpec = defineDomain({
+  name:'hanamesh_usage_plugin_errors',version:1,layout:'single',tables:{},
+  global:{schema:pluginErrorsSchema(value => { try { validatePluginErrors(value); return true; } catch { return false; } }),initial:initialPluginErrors()},
 });
 
 /** @param {import('@deepseek-ai/cordis').Context} ctx @param {import('./contracts.js').Config} [config] */
@@ -60,7 +67,7 @@ export async function apply(ctx, config = {}) {
     // Register before the first storage await so concurrent contributors are observed.
     /** @type {(fact:unknown)=>void} */ let consumeCommand=()=>{};
     const commandFacts=mountCommandFacts(ctx,fact=>consumeCommand(fact),resolved.maxPending);
-    let domain,eventFile,sourceFile,coreLink;
+    let domain,eventFile,sourceFile,errorFile,coreLink;
     try {
       domain = await ctx.storage.domain.open(usageDomainSpec);
       coreLink=createCoreLink(ctx);
@@ -71,9 +78,12 @@ export async function apply(ctx, config = {}) {
       // block the current sender or be silently re-signed; publish a visible local disposition durably first.
       const before = eventDomain.global.get(), compatible = retireLegacyPendingNonces(before);
       if (compatible !== before) await eventDomain.global.set(compatible);
-      const mounted = mountUsage(ctx, domain, eventDomain, resolved, coreLink, accept=>{consumeCommand=accept;return commandFacts;});
+      // Error reports are an extra: without their file, recording and points work as before.
+      errorFile = await ctx.storage.domain.open(usagePluginErrorsDomainSpec).catch(()=>null);
+      const errors = errorFile, errorDomain = errors&&{global:errors.global,close:()=>errors.close(),facts:await pluginErrorFacts()};
+      const mounted = mountUsage(ctx, domain, eventDomain, resolved, coreLink, accept=>{consumeCommand=accept;return commandFacts;}, errorDomain);
       await mounted.ready;
       return () => mounted.close();
-    } catch (error) { commandFacts.close();coreLink?.close();if(sourceFile)await sourceFile.close();if(eventFile)await eventFile.close();if(domain)await domain.close();throw error; }
+    } catch (error) { commandFacts.close();coreLink?.close();if(errorFile)await errorFile.close();if(sourceFile)await sourceFile.close();if(eventFile)await eventFile.close();if(domain)await domain.close();throw error; }
   });
 }

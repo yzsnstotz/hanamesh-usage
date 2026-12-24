@@ -15,3 +15,4 @@ export * from './source-cards.js';
 export * from './event-store.js';
 export * from './agent-event.js';
 export * from './event-sources.js';
+export * from './plugin-errors.js';

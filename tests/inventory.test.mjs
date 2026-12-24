@@ -111,10 +111,10 @@ test('one incompatible plugin is skipped with its reason; the rest of the invent
     f.setBundles([bundle('dsh-jumpserver','0.12.0',{enabled:true,error:incompatible}),bundle('a','1.0.0'),bundle('new-one','3.0.0')]);
     const result=await f.inventory.scan();
     assert.deepEqual(actions(result),[['install','new-one','3.0.0']],'a new install is recorded although another plugin cannot load');
-    assert.deepEqual(result.skipped,[{name:'dsh-jumpserver',reason:'incompatible-version'}]);
+    assert.deepEqual(result.skipped,[{name:'dsh-jumpserver',reason:'incompatible-version',host:{required:'^0.2.0-alpha.1',running:'0.2.2-rc.5',tooOld:false}}]);
     assert.deepEqual(f.store.getSnapshot().inventory.last.items.map(item=>item.hanaRef),['a','dsh-jumpserver','new-one'],'the skipped plugin keeps its accepted record');
     assert.deepEqual(f.store.getSnapshot().events.filter(event=>event.action==='uninstall'),[]);
-    const health=f.inventory.health();assert.equal(health.available,true);assert.equal(health.lastError,null);assert.deepEqual(health.skipped,[{name:'dsh-jumpserver',reason:'incompatible-version'}]);
+    const health=f.inventory.health();assert.equal(health.available,true);assert.equal(health.lastError,null);assert.deepEqual(health.skipped,[{name:'dsh-jumpserver',reason:'incompatible-version',host:{required:'^0.2.0-alpha.1',running:'0.2.2-rc.5',tooOld:false}}]);
     f.setBundles([bundle('a','1.0.0'),bundle('new-one','3.0.0')]);
     assert.deepEqual(actions(await f.inventory.scan()),[['uninstall','dsh-jumpserver','0.12.0']],'a real removal is still recorded once DSH stops declaring it');
     assert.deepEqual(f.inventory.health().skipped,[]);

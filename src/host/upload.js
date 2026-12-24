@@ -14,11 +14,12 @@ const maxBodyBytes=64*1024;
  *  link: {get(): import('./core-link.js').CoreService|null},
  *  uploadIntervalMs:number,
  *  uploadBatchSize:number,
+ *  onProblem?: (errorCode:import('../core/index.js').PluginErrorCode)=>void,
  *  fetchImpl?: typeof fetch,
  *  now?: ()=>number,
  * }} options
  */
-export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize,fetchImpl=fetch,now=Date.now}){
+export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize,onProblem=()=>{},fetchImpl=fetch,now=Date.now}){
   const cards=createCardCache(fetchImpl);
   /** The table can take a minute on a slow line, so it loads beside the send queue: switching off, quitting and other
    * uploads never wait for it. @type {{origin:string,stop:AbortController,done:Promise<Awaited<ReturnType<typeof cards.load>>>}|null} */
@@ -77,6 +78,7 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
   /** @param {string} code @param {string[]} ids */
   async function fail(code,ids){
     try{await store.markAttempts(ids,null,true);}catch{return persistenceFailure(ids);}
+    onProblem(code==='UPLOAD_UNAVAILABLE'?'NETWORK':code==='UPLOAD_UNAUTHORIZED'?'PERMISSION':'UNKNOWN');
     lastError=code;backoff();return /** @type {const} */('backoff');
   }
   /** @param {string[]} ids @param {string} code */
@@ -103,7 +105,7 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
   }
   /** @param {string} origin */
   async function settingsForRun(origin){
-    try{await refreshSettings(origin);}catch(error){lastError=error instanceof UsageError?error.code:'USAGE_SETTINGS_UNAVAILABLE';backoff();return /** @type {const} */('backoff');}
+    try{await refreshSettings(origin);}catch(error){lastError=error instanceof UsageError?error.code:'USAGE_SETTINGS_UNAVAILABLE';onProblem(lastError==='USAGE_SETTINGS_UNAVAILABLE'?'NETWORK':'UNKNOWN');backoff();return /** @type {const} */('backoff');}
     if(link.get()?.getConsent()!=='granted'){stop();return /** @type {const} */('withheld');}
     return null;
   }
@@ -136,6 +138,7 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
         if(link.get()!==core||core.getConsent()!=='granted'||core.getServerOrigin()!==origin)return /** @type {const} */('withheld');
         const table=loaded?.origin===origin?loaded.table:cards.current(origin,now());
         if(!table&&!loaded)needCards(origin);
+        const mismatches=()=>store.getSnapshot().events.filter(event=>event.upload.code==='SOURCE_MISMATCH').length,before=mismatches();
         if(table)try{await store.resolveCards(device,table,event=>{
           try{return signUsageEvent(core,event);}catch(error){throw error instanceof UsageError?error:new UsageError('CORE_UNAVAILABLE');}
         });}catch(error){
@@ -143,6 +146,7 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
           if(error instanceof UsageError&&error.code.startsWith('CORE_')){lastError='CORE_UNAVAILABLE';backoff();return /** @type {const} */('backoff');}
           return persistenceFailure([]);
         }
+        if(mismatches()>before)onProblem('SOURCE_MISMATCH');
       }
       snapshot=store.getSnapshot().events;
       batch=legacyBatch(snapshot);
@@ -239,7 +243,8 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
     /** @param {Parameters<typeof runOnceRaw>[0]} loaded */
     const queue=loaded=>{const run=tail.then(()=>runOnceRaw(loaded,value=>{origin=value;}));tail=run.then(()=>{},()=>{});return run;};
     const first=await queue(null);
-    if(origin===null)return first;
+    // A pass that is already waiting to retry must not be followed by another attempt when the table arrives.
+    if(origin===null||first==='backoff')return first;
     const job=loadCards(origin),table=await job.done;
     return table&&!job.stop.signal.aborted?await queue({origin,table}):first;
   }
@@ -328,5 +333,7 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
   }
   /** @param {import('../core/index.js').UsageEvent} event @returns {import('./contracts.js').CollectionObservation['events'][number]} */
   function delivery(event){return {eventId:event.eventId,delivery:unconfirmed.has(event.eventId)?'unconfirmed':event.upload.state==='rejected'?'rejected':confirmed.has(event.eventId)?'confirmed':['sent','duplicate'].includes(event.upload.state)?'unconfirmed':'pending',code:unconfirmed.get(event.eventId)??event.upload.code};}
-  return {start,stop,runOnce,withdraw,retryWithdrawal,grant,readRemote,delivery,drain:()=>tail,health:()=>{pruneObservations();return {state,...counts(),lastUploadAt,nextAttemptAt,lastError,uploadIntervalMs:sharedSettings?.uploadIntervalMs ?? null,settings:sharedSettings};}};
+  /** The same public table the uploads use; one download serves both. @param {string} origin */
+  const cardTable=async origin=>cards.current(origin,now())??await loadCards(origin).done;
+  return {start,stop,runOnce,cardTable,withdraw,retryWithdrawal,grant,readRemote,delivery,drain:()=>tail,health:()=>{pruneObservations();return {state,...counts(),lastUploadAt,nextAttemptAt,lastError,uploadIntervalMs:sharedSettings?.uploadIntervalMs ?? null,settings:sharedSettings};}};
 }

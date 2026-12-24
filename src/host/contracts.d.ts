@@ -21,6 +21,10 @@ export interface PanelEvent {
   source:UsageEvent['source']; tokens?:number|null; sourcePlugin:string|null; evidenceRef:string|null;
   signature:{state:'success'|'failure'|'unknown';code:string|null}; upload:UsageEvent['upload'];
 }
+/** `host`: what DSH said when its version is outside the plugin's range; `tooOld` only when updating DSH is the fix. */
+export interface SkippedPlugin {name:string|null;reason:string;host?:{required:string;running:string;tooOld:boolean}}
+/** `available` is false when the server asks for another explanation version. `confirmed` includes the usage consent. */
+export interface PluginErrorState {available:boolean;noticeVersion:string;confirmed:boolean}
 export interface UsagePolicy {eventRetentionDays:number;queryLimit:number;maxQueryLimit:number}
 export interface PanelSnapshot {
   policy:UsagePolicy;
@@ -29,6 +33,7 @@ export interface PanelSnapshot {
   total:number;events:PanelEvent[];outbox:HealthSnapshot['outbox'];failures:Record<string,number>;
   withdrawal:HealthSnapshot['withdrawal'];
   inventory:HealthSnapshot['inventory'];filtered:HealthSnapshot['filtered'];
+  pluginErrors:PluginErrorState;
 }
 /** rc.7：`sourceHanaRef` / `targetRef` / `receipt` 可选；`receipt` 只允许配 `action:'use'`。 */
 export interface RecordInput { hanaRef:string; action:'open'|'use'; occurredAt?:string; idempotencyKey:string; sourcePlugin:string; sourceHanaRef?:string|null; targetRef?:string|null; receipt?:UsageReceipt|null }
@@ -43,7 +48,7 @@ export interface HealthSnapshot {
   deviceId:string|null;
   outbox:{state:'idle'|'uploading'|'backoff'|'offline'|'stopped'|'unconfirmed';pending:number;sent:number;duplicate:number;rejected:number;lastUploadAt:string|null;nextAttemptAt:string|null;lastError:string|null;uploadIntervalMs:number|null;settings:SharedUsageSettings|null};
   withdrawal:{requestedAt:string;deviceId:string;state:'pending'|'sent'|'offline'|'unconfirmed';attempts:number;deletedEvents:number|null;lastError:string|null}|null;
-  inventory:{available:boolean;source:'plugin-manager'|'none';lastScanAt:string|null;lastError:string|null;failureKind:string|null;skipped:{name:string|null;reason:string}[];detail:{package:string;serviceKey:string;methods:string[]}|null};
+  inventory:{available:boolean;source:'plugin-manager'|'none';lastScanAt:string|null;lastError:string|null;failureKind:string|null;skipped:SkippedPlugin[];detail:{package:string;serviceKey:string;methods:string[]}|null};
   filtered:{commands:number;pages:number};
 }
 /** `hostNote`: the server's optional note on a stored event (C-USAGE, e.g. USAGE_POINTS_SCORING_DISABLED for official plugins); null when absent. */
@@ -66,6 +71,10 @@ export interface UsageService {
   record(input: RecordInput): Promise<RecordResult>;
   health(): HealthSnapshot;
   panel(): PanelSnapshot;
+  /** One failed install, upgrade, load, upload or link. Only listed codes are kept; without the person's confirmation nothing is. Never throws. */
+  reportPluginError(input:{errorCode:string;stage:string;hanaId?:string}): Promise<boolean>;
+  /** The person's own choice on the Usage page: the explanation version just read, or null to stop and clear. */
+  choosePluginErrors(noticeVersion:string|null): Promise<PluginErrorState>;
   drain(): Promise<void>;
   reconcile(): Promise<void>;
 }
