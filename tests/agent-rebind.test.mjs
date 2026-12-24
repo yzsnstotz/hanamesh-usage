@@ -70,3 +70,29 @@ test('while another process reopens, a second request changes nothing',async t=>
  const release=await agentLock(f.home,'reopen');await assert.rejects(bind(f.r),/AGENT_REOPEN_BUSY/);assert.ok(f.stopped());assert.deepEqual([...new Set(f.calls)],['state']);
  await release();assert.equal((await bind(f.r)).state,'pending');
 });
+
+test('confirmed website unlink stops recording, skips DELETE and resumes an interrupted restart',async t=>{
+ const f=await fixture(t);await bound(f);await f.r.store.record(fact,true);
+ const old=f.device(),generation=f.generation(),call=f.r.call;
+ f.r.call=async input=>{
+  if(input.operation==='syncOnboarding'&&f.device()===old)throw Object.assign(Error('USAGE_DEVICE_REVOKED'),{status:401});
+  return call(input);
+ };
+ assert.equal((await refreshOnboarding(f.r)).state,'revoked');
+ assert.equal(await localRecordingEnabled(f.r),false);assert.deepEqual(await f.r.store.rows(),[]);
+ assert.equal(f.device(),old);assert.equal(f.calls.includes('withdraw'),false);
+ f.failOnce('restartOnboarding');await assert.rejects(bind(f.r),/CORE_AGENT_UNAVAILABLE/);
+ assert.equal(await localRecordingEnabled(f.r),false);
+ const next=await bind(f.r);assert.equal(next.state,'pending');assert.notEqual(f.generation(),generation);assert.notEqual(f.device(),old);
+ assert.equal(f.calls.includes('withdraw'),false);
+ f.agree();assert.equal((await bind(f.r)).state,'active');
+});
+
+test('a generic 401 or revocation code with a different status leaves the device alone',async t=>{
+ for(const [status,code] of [[401,'USAGE_AUTH_REQUIRED'],[403,'USAGE_DEVICE_REVOKED'],[500,'IDENTITY_DEVICE_REVOKED']]){
+  const f=await fixture(t);await bound(f);const old=f.device(),call=f.r.call;
+  f.r.call=async input=>{if(input.operation==='syncOnboarding')throw Object.assign(Error(code),{status});return call(input);};
+  await assert.rejects(bind(f.r),error=>error.message===code);
+  assert.equal(f.device(),old);assert.equal(f.stopped(),false);
+ }
+});

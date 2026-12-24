@@ -26,6 +26,7 @@ if(command==='mcp'||command==='mcp-ready') {
       // Runtime execution enables local-only collection. Website facts remain the upload gate.
 
       const core=await r.call({operation:'state'});
+      if(core.retiredDeviceId||await readJSON(join(r.agentHome,'revoked.json'),null)){await refreshOnboarding(r);throw Error('USAGE_DEVICE_REVOKED');}
       const withdrawal=await readJSON(join(r.agentHome,'withdrawal.json'),null);
       if(withdrawal?.state==='pending'||withdrawal?.localUnlink?.state==='pending') {
         await finishWithdrawal(r);
@@ -35,7 +36,8 @@ if(command==='mcp'||command==='mcp-ready') {
         await mkdir(r.agentHome,{recursive:true,mode:0o700});
         release=await senderLock(r.agentHome);
         if(release){
-          await refreshOnboarding(r);
+          const onboarding=await refreshOnboarding(r);
+          if(onboarding.state==='revoked')throw Error('USAGE_DEVICE_REVOKED');
           const current=await r.call({operation:'state'});
           // A granted sender refreshes once inside uploadOnce. Local-only collection reads public metadata here.
           if(current.consent.state!=='granted'||current.consent.authorization!=='website')try{const catalog=await refreshAgentCatalog(r);await r.store.prune(catalog.settings);await pruneSessions(r,Date.now()-catalog.settings.backfillWindowDays*86400000);}catch{await atomicJSON(join(r.agentHome,'remote-inventory-diagnostics.json'),{diagnostics:[{pluginId:null,code:'AGENT_CODEX_REMOTE_CATALOG_UNAVAILABLE'}]});}

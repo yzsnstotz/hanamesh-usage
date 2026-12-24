@@ -4,11 +4,28 @@ import {agentEventForFact,agentInstallEventForFact,agentSigningJSON} from '../co
 import {atomicJSON,readJSON} from './store.mjs';
 import {requestJSON} from './runtime.mjs';
 import {refreshAgentCatalog} from './remote-catalog.mjs';
+import {confirmedRevocation,stopRevoked} from './onboarding.mjs';
 import {collectAgentCompute} from './compute.mjs';
 import {collectSkillUse, pruneSessions} from './skill-log.mjs';
 
 export async function uploadOnce(r,{now=Date.now(),request=(origin,path,init)=>requestJSON(origin,path,init,r.config.requestTimeoutMs)}={}) {
   let state=await r.call({operation:'state'});
+  if(state.retiredDeviceId||await readJSON(join(r.agentHome,'revoked.json'),null))return {state:'withheld',code:'USAGE_DEVICE_REVOKED'};
+  const scoped=async(origin,path,init)=>{
+    try{return await request(origin,path,init);}
+    catch(error){
+      if(confirmedRevocation(error)&&(path!=='/v2/usage/events'||error.message!=='USAGE_DEVICE_REVOKED'))throw Error('AGENT_HTTP_401');
+      throw error;
+    }
+  };
+  try{return await uploadCurrent(r,now,scoped,state);}
+  catch(error){
+    if(!confirmedRevocation(error))throw error;
+    await stopRevoked(r,state);
+    return {state:'withheld',code:'USAGE_DEVICE_REVOKED'};
+  }
+}
+async function uploadCurrent(r,now,request,state){
   if(state.consent.state==='granted'&&state.consent.authorization==='website'){await r.call({operation:'syncOnboarding'});state=await r.call({operation:'state'});}
   if(state.consent.state!=='granted'||state.consent.authorization!=='website')return {state:'withheld',code:'CONSENT_WITHHELD'};
   if(!r.config.serverOrigin)return {state:'offline',code:'SERVER_ORIGIN_UNAVAILABLE'};

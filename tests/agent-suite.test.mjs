@@ -34,6 +34,7 @@ test('packed suite includes Core CLI import closure and byte anchored component 
 for (const [version, capabilities, code] of [
   ['0.6.0', {canForgetDevice: false}, /CORE_AGENT_LOCAL_UNLINK_REQUIRED/],
   ['0.6.2', {canForgetDevice: true}, /CORE_AGENT_RESTART_REQUIRED/],
+  ['0.6.3', {canForgetDevice: true}, /CORE_AGENT_RESTART_REQUIRED/],
 ]) test(`Core ${version} must expose its local capabilities before Agent packaging`, async t => {
   const root = await agentHome(t, 'hm-suite-core-unlink-');
   await mkdir(join(root, 'package/lib'), {recursive: true});

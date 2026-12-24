@@ -174,6 +174,16 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
       }
       response=await fetchImpl(url,{method:'POST',headers:{...signed,'content-type':'application/json',origin},body:json});
     }catch{return await fail('UPLOAD_UNAVAILABLE',ids);}
+    if(response.status===401 && readyCore.verifyDeviceRevocation && (await serverError(response)).code==='USAGE_DEVICE_REVOKED'){
+      const id=batch[0].deviceId;
+      const verified=await readyCore.verifyDeviceRevocation(id,origin).catch(()=>false);
+      if(verified){
+        stop();
+        await store.discardRetiredDevices(value=>value===id);
+        pruneObservations();lastError='USAGE_DEVICE_REVOKED';
+        return /** @type {const} */('withheld');
+      }
+    }
     if(response.status===401||response.status===403)return await fail('UPLOAD_UNAUTHORIZED',ids);
     if(response.status<200||response.status>=300){
       const answered=await serverError(response);

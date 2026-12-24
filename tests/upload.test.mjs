@@ -9,11 +9,11 @@ const core=await import(pathToFileURL(resolve(root,'lib/core/index.js')).href);
 let host=null;try{host=await import(pathToFileURL(resolve(root,'lib/host/upload.js')).href);}catch{}
 class EventGlobal{constructor(){this.snapshot={schemaVersion:1,events:[],withdrawal:null,inventory:{last:null}};}get(){return this.snapshot;}async set(next){this.snapshot=structuredClone(next);}}
 function nonce(index){const bytes=Buffer.alloc(16);bytes.writeUInt32BE(index,12);return bytes.toString('base64url');}
-async function fixture({count=3,consent='granted',origin='https://usage.example',respond}={}){
+async function fixture({count=3,consent='granted',origin='https://usage.example',respond,verifyDeviceRevocation}={}){
   const store=new core.EventStore(new EventGlobal(),5000);const events=[];
   for(let i=0;i<count;i++){const event=core.createUsageEvent({deviceId:'If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk',hanaRef:`p${String(i).padEnd(119,'x')}`,action:'use',occurredAt:'2026-09-19T00:00:00.000Z',eventId:core.eventIdForSeat('If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk','app-host',`use-${i}`),nonce:nonce(i),signature:Buffer.alloc(64,i).toString('base64url'),source:'seat',sourcePlugin:'app-host',evidenceRef:`use-${i}`});events.push(event);await store.put(event);}
   let currentConsent=consent,currentOrigin=origin;const requests=[];
-  const linked={get:()=>({getConsent:()=>currentConsent,getDeviceId:()=> 'If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk',getServerOrigin:()=>currentOrigin,signRequest:async input=>({'x-hm-device-id':'If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk','x-hm-timestamp':'1','x-hm-nonce':'request-nonce','x-hm-signature':'request-signature'}),sign:()=>new Uint8Array(64)})};
+  const linked={get:()=>({verifyDeviceRevocation,getConsent:()=>currentConsent,getDeviceId:()=> 'If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk',getServerOrigin:()=>currentOrigin,signRequest:async input=>({'x-hm-device-id':'If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk','x-hm-timestamp':'1','x-hm-nonce':'request-nonce','x-hm-signature':'request-signature'}),sign:()=>new Uint8Array(64)})};
   const fetchImpl=async(url,options)=>{const policy=sharedSettingsResponse(url,options);if(policy)return policy;requests.push({url:String(url),options});return respond?respond(requests.length,url,options):new Response(JSON.stringify({accepted:count,duplicates:0,rejected:[],durability:'committed'}),{status:200,headers:{'content-type':'application/json'}});};
   const reporter=host?.createUsageReporter({store,link:linked,uploadIntervalMs:60000,uploadBatchSize:200,fetchImpl,now:()=>Date.parse('2026-09-19T00:01:00.000Z')});
   return {store,events,requests,reporter,setConsent:value=>{currentConsent=value;},setOrigin:value=>{currentOrigin=value;}};
@@ -68,4 +68,25 @@ test('T6 attributed events upload the optional keys verbatim while plain events 
   assert.deepEqual(Object.keys(body[1]),['deviceId','hanaRef','action','occurredAt','eventId','nonce','signature','targetRef','receipt']);
   assert.deepEqual(body[1].receipt,{providerId:'deepseek',model:'deepseek-chat',count:4});assert.equal(body[1].targetRef,'vibe');assert.equal('sourceHanaRef' in body[1],false);
   assert.deepEqual(f.store.query().events.map(event=>event.upload.state),['sent','sent']);
+});
+
+test('only an explicit device revocation on a 401 triggers identity verification and a local purge without DELETE',async()=>{
+ for (const [status,code,verified] of [[401,'USAGE_DEVICE_REVOKED',true],[401,'USAGE_DEVICE_REVOKED',false],[403,'USAGE_DEVICE_REVOKED',true],[401,'USAGE_AUTH_REQUIRED',true]]) {
+  const checked=[];
+  const f=await fixture({respond:()=>Response.json({error:{code}},{status}),verifyDeviceRevocation:async(...args)=>{checked.push(args);return verified;}});
+  const outcome=await f.reporter.runOnce();
+  const eligible=status===401&&code==='USAGE_DEVICE_REVOKED';
+  assert.deepEqual(checked,eligible?[[f.events[0].deviceId,'https://usage.example']]:[]);
+  assert.equal(outcome,eligible&&verified?'withheld':'backoff');
+  assert.equal(f.store.query().total,eligible&&verified?0:3);
+  assert.equal(f.store.getSnapshot().withdrawal,null);assert.equal(f.requests.length,1);
+  f.reporter.stop();
+ }
+});
+
+test('when another client rotated the identity, discard only its retired device queue',async()=>{
+ const f=await fixture();const id=f.events[0].deviceId;
+ await f.store.discardRetiredDevices(device=>device!==id);assert.equal(f.store.query().total,3);
+ await f.store.discardRetiredDevices(device=>device===id);assert.equal(f.store.query().total,0);
+ assert.equal(f.store.getSnapshot().withdrawal,null);
 });

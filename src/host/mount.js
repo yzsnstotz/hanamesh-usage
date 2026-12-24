@@ -215,10 +215,23 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
   const attachCore=(status,core)=>{
     consentEpoch++;tools.reset();pages.revoke();stopConsent?.();stopConsent=null;
     if(status!=='present'||core===null){reporter.stop();return;}
-    stopConsent=core.onConsentChange((state,changedAt)=>{consentEpoch++;tools.reset();pages.revoke();if(state==='withheld')reporter.stop();accepted++;let deviceId=null;try{deviceId=core.getDeviceId();}catch{}jobs=jobs.then(async()=>{if(state==='withheld')await reporter.withdraw(changedAt,deviceId);else {await eventStore.signPending(event=>signUsageEvent(core,event));try{await inventory.scan();}catch{note(new UsageError('INVENTORY_FAILED'));}await reporter.grant();}}).catch(error=>note(error));});
+    const discardRetired=()=>core.isDeviceRetired?eventStore.discardRetiredDevices(core.isDeviceRetired):Promise.resolve();
+    stopConsent=core.onConsentChange((state,changedAt)=>{
+      consentEpoch++;tools.reset();pages.revoke();if(state==='withheld')reporter.stop();accepted++;
+      const deviceId=coreState().deviceId;
+      const revoked=!!deviceId&&core.isDeviceRetired?.(deviceId);
+      jobs=jobs.then(async()=>{
+        if(revoked){await reporter.drain();await discardRetired();return;}
+        if(state==='withheld'){await reporter.withdraw(changedAt,deviceId);return;}
+        await discardRetired();
+        await eventStore.signPending(event=>signUsageEvent(core,event));
+        try{await inventory.scan();}catch{note(new UsageError('INVENTORY_FAILED'));}
+        await reporter.grant();
+      }).catch(error=>note(error));
+    });
     // A scan that ran before Core attached recorded the inventory without events; with consent already granted, rescan
     // so current profile installs become reportable (same as on a later grant).
-    jobs=jobs.then(async()=>{await eventStore.signPending(event=>signUsageEvent(core,event));if(core.getConsent()==='granted'){try{await inventory.scan();}catch{note(new UsageError('INVENTORY_FAILED'));}}reporter.start();}).catch(error=>note(error));
+    jobs=jobs.then(async()=>{await discardRetired();await eventStore.signPending(event=>signUsageEvent(core,event));if(core.getConsent()==='granted'){try{await inventory.scan();}catch{note(new UsageError('INVENTORY_FAILED'));}}reporter.start();}).catch(error=>note(error));
   };
   const stopCore=coreLink.onChange(attachCore);attachCore(coreLink.status(),coreLink.get());
   const api = {

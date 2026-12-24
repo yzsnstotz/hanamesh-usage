@@ -84,3 +84,23 @@ test('Claude Skill boolean results upload with countUnconfirmedCalls=false while
  const uses=f.posted.filter(r=>r.action==='use'),installs=f.posted.filter(r=>r.action==='install');assert.equal(uses.length,2);assert.equal(installs.length,1);assert.deepEqual(uses.map(r=>r.success).sort(),[false,true]);assert(f.posted.every(r=>r.channel==='claude'&&r.feature==='skill:frontend-design'));
  const rows=await f.r.store.rows();assert.equal(rows.filter(r=>r.delivery?.state==='sent').length,2);assert.equal(rows.filter(r=>r.success===null&&!r.delivery).length,1);assert.equal(f.catalog.settings.countUnconfirmedCalls,false);
 });
+
+test('website unlink during an Agent POST clears the stopped generation and its in-flight marker',async t=>{
+ const f=await fixture(t);await f.r.store.record(f.row,true);
+ const call=f.r.call;
+ f.r.call=async input=>{
+  if(input.operation==='consent'){
+   assert.equal(input.state,'withheld');f.setConsent('withheld');
+   return {consent:{state:'withheld',consentId:f.consentId}};
+  }
+  return call(input);
+ };
+ const result=await uploadOnce(f.r,{now:Date.parse('2026-10-16T00:00:00Z'),request:async(o,p,i)=>{
+  if(p==='/v2/usage/events')throw Object.assign(Error('USAGE_DEVICE_REVOKED'),{status:401});
+  return f.request(o,p,i);
+ }});
+ assert.equal(result.code,'USAGE_DEVICE_REVOKED');assert.deepEqual(await f.r.store.rows(),[]);
+ assert.equal(JSON.parse(await readFile(join(f.r.agentHome,'revoked.json'))).cleared,true);
+ await assert.rejects(readFile(join(f.r.agentHome,'inflight')),e=>e.code==='ENOENT');
+ assert.ok(!f.calls.includes('withdraw'));
+});

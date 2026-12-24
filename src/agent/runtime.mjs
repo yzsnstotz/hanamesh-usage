@@ -40,7 +40,7 @@ export async function runtime(env=process.env) {
     const child=spawn(process.execPath,[paths.coreCLI],{stdio:['pipe','pipe','pipe'],env:{PATH:env.PATH,HOME:env.HOME ?? homedir(),TMPDIR:env.TMPDIR,SystemRoot:env.SystemRoot,USERPROFILE:env.USERPROFILE,TEMP:env.TEMP,TMP:env.TMP}});
     let stdout='';child.stdout.setEncoding('utf8').on('data',chunk=>{stdout+=chunk;});
     child.stderr.on('data',chunk=>process.stderr.write(chunk));child.on('error',()=>reject(new Error('CORE_AGENT_UNAVAILABLE')));
-    child.on('close',()=>{try{const value=JSON.parse(stdout);if(value.error)reject(new Error(value.error.code));else resolveResult(value.result);}catch{reject(new Error('CORE_AGENT_RESPONSE_INVALID'));}});
+    child.on('close',()=>{try{const value=JSON.parse(stdout);if(value.error)reject(Object.assign(new Error(value.error.code),{status:value.error.upstreamStatus}));else resolveResult(value.result);}catch{reject(new Error('CORE_AGENT_RESPONSE_INVALID'));}});
     child.stdin.on('error',()=>{});child.stdin.end(JSON.stringify({config:{...config,timeoutMs:config.requestTimeoutMs,sharedHome:paths.sharedHome},input}));
   });
   const preparationPath=join(paths.sharedHome,'runtime',`node-v24.13.1-${process.platform==='win32'?'win':process.platform}-${process.arch}`,'prepare-state.json');
@@ -58,6 +58,6 @@ export async function runtime(env=process.env) {
 export async function requestJSON(origin,path,init={},timeoutMs=10000) {
   const response=await fetch(new URL(path,origin),{...init,redirect:'error',credentials:'omit',signal:AbortSignal.timeout(timeoutMs)});
   let body;try{body=await response.json();}catch{throw new Error(response.ok?'AGENT_RESPONSE_INVALID':`AGENT_HTTP_${response.status}_UNREADABLE`);}
-  if(!response.ok)throw new Error(/^[A-Z][A-Z0-9_]{0,79}$/.test(body?.error?.code)?body.error.code:`AGENT_HTTP_${response.status}`);
+  if(!response.ok)throw Object.assign(new Error(/^[A-Z][A-Z0-9_]{0,79}$/.test(body?.error?.code)?body.error.code:`AGENT_HTTP_${response.status}`),{status:response.status});
   return body;
 }
