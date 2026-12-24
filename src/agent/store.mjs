@@ -1,7 +1,7 @@
 import {mkdir,readFile,readdir,open,rm,rename} from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {matchesCatalog} from './catalog.mjs';
+import {matchesCatalog,matchesCatalogIdentity} from './catalog.mjs';
 import {agentLock} from './sender-lock.mjs';
 
 export async function readJSON(path,fallback) {
@@ -146,9 +146,9 @@ export class AgentStore {
     const cutoff=now-catalog.settings.backfillWindowDays*86400000,result=[];
     for(const row of await this.rows()){
       if(!['attributed','unverified'].includes(row.disposition)||!owner(row)||Date.parse(row.occurredAt)<cutoff||Date.parse(row.occurredAt)>now||(row.success===null&&(catalog.settings.countUnconfirmedCalls!==true||row.channel==='codex'&&row.feature.startsWith('skill:'))))continue; // Codex skill results come from its journal.
-      const matches=catalog.plugins.filter(item=>matchesCatalog(row,item));
+      const matches=catalog.plugins.filter(item=>matchesCatalogIdentity(row,item));
       const owners=[...new Map(matches.map(item=>[item.hanaRef,item])).values()];
-      if(owners.length===1)result.push({...row,hanaRef:owners[0].hanaRef});
+      if(owners.length===1&&matches.some(item=>matchesCatalog(row,item)))result.push({...row,hanaRef:owners[0].hanaRef});
     }return result;
   }
   async pending(catalog,now=Date.now()){return (await this.eligible(catalog,now)).filter(row=>!row.delivery);}

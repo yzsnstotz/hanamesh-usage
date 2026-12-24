@@ -225,7 +225,14 @@ test('Codex store skills and compute follow the native ID, including a selected 
  f.catalog.plugins.push({...entry,remotePluginId:'different-id',hanaRef:'other'});
  await f.start();await f.write([meta,...read(1,1,skill),...open(2,20),named(21,skill),answer(22),tokens(23,42),end(2,24),...read(3,40,skill,{exit_code:1,status:'failed'})]);
  await f.upload();assert.deepEqual(f.posted,[],'a matching name is insufficient');
- f.catalog.plugins.push(entry);await f.upload();
+ for(const skills of [undefined,[],['Fruit'],['other']]){
+  f.catalog.plugins.push({...entry,skills});
+  await f.upload();assert.deepEqual(f.posted,[],'the native ID alone cannot authorize an unregistered skill');
+  f.catalog.plugins.pop();
+ }
+ f.catalog.plugins.push(entry,{...entry,hanaRef:'ambiguous',skills:[]});
+ await f.upload();assert.deepEqual(f.posted,[],'skill matching must not resolve conflicting owners');
+ f.catalog.plugins.pop();await f.upload();
  assert.deepEqual(f.uses(),['store-alpha skill:fruit','store-alpha skill:fruit']);
  assert.equal(f.posted.filter(row=>row.action==='compute').length,2);
  for(const row of f.posted){assert.equal(row.remotePluginId,remotePluginId);assert.equal(row.hanaRef,'store-alpha');}

@@ -4,13 +4,20 @@ import {createHash} from 'node:crypto';
 // Keep the digest on the local call so a later reinstall cannot change its attribution.
 export const githubOwnerKey = owner => createHash('sha256').update(owner.toLowerCase()).digest('hex');
 
-export function matchesCatalog(row,item) {
+export function matchesCatalogIdentity(row,item) {
   if(item.channel!==row.channel)return false;
   if(row.remote)return item.remotePluginId===row.remote.remotePluginId;
-  if(item.pluginId!==row.pluginId)return false;
+  if(item.remotePluginId!==undefined||item.pluginId!==row.pluginId)return false;
   // Older records and manifests without a recognizable repository retain name-based matching.
   return row.channel!=='antigravity'||!row.githubOwnerKey||
     (typeof item.githubRepo==='string'&&githubOwnerKey(item.githubRepo.split('/')[0])===row.githubOwnerKey);
+}
+
+// An installed Store plugin can contain more skills than its verified catalog entry.
+export function matchesCatalog(row,item) {
+  if(!matchesCatalogIdentity(row,item))return false;
+  if(row.channel!=='codex'||!row.remote||!row.feature?.startsWith('skill:'))return true;
+  return Array.isArray(item.skills)&&item.skills.includes(row.feature.slice('skill:'.length));
 }
 
 const token=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value);
