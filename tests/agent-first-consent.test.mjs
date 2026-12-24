@@ -23,7 +23,7 @@ test('explicitly closed tool hooks are silent and do not create collection state
 });
 test('SessionStart explains automatic local recording and website action without terminal grant',async t=>{
  const f=await fixture(t);const r=f.run('SessionStart');assert.equal(r.status,0,r.stderr);
- assert.match(r.stdout,/^\{"systemMessage":/);const message=JSON.parse(r.stdout).systemMessage;assert.match(message,/已开启本机/);assert.match(message,/贡献积分.*作者收入/);assert.match(message,/插件、功能、时间、成败与渠道/);assert.match(message,/不保存对话.*工具输入输出正文.*文件.*凭据/);assert.match(message,/随时禁用/);assert.match(message,/同意并绑定/);assert.match(message,/https:\/\/market.hanamesh.com\/me\/bind/);assert.doesNotMatch(message,/agree|终端执行|默认关闭|RAW TOOL/);
+ assert.match(r.stdout,/^\{"systemMessage":/);const message=JSON.parse(r.stdout).systemMessage;assert.match(message,/已开启本机/);assert.match(message,/技能和动作.*设备编号和记录编号.*token 用量、模型调用次数、模型服务商和型号名/);assert.match(message,/贡献积分.*作者收入/);assert.match(message,/插件、功能、时间、成败与渠道/);assert.match(message,/不保存对话.*工具输入输出正文.*文件.*凭据/);assert.match(message,/随时禁用/);assert.match(message,/同意并绑定/);assert.match(message,/https:\/\/market.hanamesh.com\/me\/bind/);assert.doesNotMatch(message,/agree|终端执行|默认关闭|RAW TOOL/);
 });
 test('prior explicit refusal or withdrawal and prior grant never prompt',async t=>{
  for(const state of ['withheld','granted']) {const f=await fixture(t,{state,changedAt:'2026-10-17T00:00:00.000Z',consentId:'11111111-1111-4111-8111-111111111111',authorization:state==='granted'?'website':null});const r=f.run('SessionStart');assert.equal(r.status,0,r.stderr);assert.equal(r.stdout,'');}

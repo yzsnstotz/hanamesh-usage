@@ -80,7 +80,14 @@ export async function refreshOnboarding(r,options={}){
   try{return await refreshCurrent(r,options);}
   catch(error){
    if(!confirmedRevocation(error))throw error;
-   await stopRevoked(r,before);
+   // On first prepare Core can persist a pending ID before Usage rejects the shared device.
+   // Never adopt a different device, a close or a website grant. stopRevoked checks again under the lock.
+   let expected=before;
+   if(before.deviceId&&before.consent.consentId===null&&before.consent.changedAt===null&&before.consent.state==='withheld'){
+    const pending=await r.call({operation:'state'});
+    if(pending.deviceId===before.deviceId&&pending.consent.state==='withheld'&&pending.consent.changedAt===null&&pending.consent.consentId)expected=pending;
+   }
+   await stopRevoked(r,expected);
   }
  }else if(!saved?.cleared)await stopRevoked(r,before);
  if(!options.reopen)return {state:'revoked'};

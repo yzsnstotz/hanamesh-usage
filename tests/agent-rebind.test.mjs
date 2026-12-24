@@ -96,3 +96,29 @@ test('a generic 401 or revocation code with a different status leaves the device
   assert.equal(f.device(),old);assert.equal(f.stopped(),false);
  }
 });
+
+test('first bind recovers a revoked shared device even when prepare created the pending generation',async t=>{
+ const f=await fixture(t),old=f.device(),call=f.r.call;
+ await f.r.store.record(fact,true);
+ f.r.call=async input=>{
+  const result=await call(input);
+  if(input.operation==='prepareOnboarding'&&f.device()===old)throw Object.assign(Error('USAGE_DEVICE_REVOKED'),{status:401});
+  return result;
+ };
+ assert.equal((await bind(f.r)).state,'pending');
+ assert.notEqual(f.device(),old);assert.deepEqual(await f.r.store.rows(),[]);
+ assert.equal(f.calls.includes('withdraw'),false);
+ assert.equal((await call({operation:'state'})).consent.state,'withheld');
+});
+
+test('a concurrent approval during first prepare cannot be cleared by the late rejection',async t=>{
+ const f=await fixture(t),old=f.device(),call=f.r.call;
+ f.r.call=async input=>{
+  const result=await call(input);
+  if(input.operation==='prepareOnboarding'){f.agree();throw Object.assign(Error('USAGE_DEVICE_REVOKED'),{status:401});}
+  return result;
+ };
+ await assert.rejects(bind(f.r),/AGENT_DEVICE_CHANGED/);
+ assert.equal(f.device(),old);assert.equal(f.stopped(),false);
+ assert.equal((await call({operation:'state'})).consent.state,'granted');
+});

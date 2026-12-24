@@ -74,3 +74,14 @@ test('page content appearing after an initial empty child commit is reported wit
  try{await owner.await();c.render(definitions[0]);c.refs[0].current={childNodes:[{}]};const stop=c.effects.shift()();await tick();assert.equal(issued,1);stop();}
  finally{await owner.dispose();await usage.dispose();await pages.dispose();}
  });
+
+test('the recording switch and setup skill cover activity, model usage and content limits',()=>{
+ const client=readFileSync(new URL('../src/client/index.ts',import.meta.url),'utf8');
+ const skill=readFileSync(new URL('../agent/skills/hm-setup/SKILL.md',import.meta.url),'utf8');
+ for(const text of [client,skill]){
+  assert.doesNotMatch(text,/只记录插件|只记录用了哪个插件/);
+  assert.match(text,/插件或技能.*动作.*时间.*(?:不保存|不含)对话/);
+  assert.match(text,/token 用量.*模型调用次数.*模型服务商.*型号名/);
+ }
+ assert.match(client,/plugin or skill.*action.*time.*token usage.*number of model calls.*model provider.*model name.*conversations or file contents/);
+});
