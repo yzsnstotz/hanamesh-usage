@@ -4,6 +4,7 @@ import {createHash,generateKeyPairSync,sign} from 'node:crypto';
 import {appendFile,chmod,cp,mkdir,readFile,readdir,realpath,stat,symlink,truncate,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {agentHome} from './fixtures/agent.mjs';
+import {claudeKey} from '../lib/agent/catalog.mjs';
 import {AgentStore} from '../lib/agent/store.mjs';
 import {uploadOnce} from '../lib/agent/upload.mjs';
 import {pruneSessions,rememberSession,skillLogStatus} from '../lib/agent/skill-log.mjs';
@@ -26,7 +27,11 @@ async function fixture(t,channel='codex'){
     plugins.push({name,skill,dir,file:join(dir,'skills',skill,'SKILL.md')});
   }
   if(channel==='codex')await writeFile(join(host,'config.toml'),'[plugins."alpha@m"]\nenabled = true\n[plugins."beta@m"]\nenabled = true\n');
-  else await writeFile(join(host,'plugins/installed_plugins.json'),JSON.stringify({plugins:Object.fromEntries(plugins.map(p=>[p.name+'@m',[{installPath:p.dir}]]))}));
+  else {
+    const market=join(host,'plugins/marketplaces/m/.claude-plugin');await mkdir(market,{recursive:true});
+    await writeFile(join(market,'marketplace.json'),JSON.stringify({name:'m',plugins:plugins.map(p=>({name:p.name,source:{source:'github',repo:'o/'+p.name}}))}));
+    await writeFile(join(host,'plugins/installed_plugins.json'),JSON.stringify({plugins:Object.fromEntries(plugins.map(p=>[p.name+'@m',[{installPath:p.dir}]]))}));
+  }
   const folder=channel==='codex'?join(host,'sessions/2026/12/16'):join(host,'projects/w');await mkdir(folder,{recursive:true});
   const journal=join(folder,channel==='codex'?`rollout-2026-12-16T10-00-00-${sid}.jsonl`:sid+'.jsonl');
   const {publicKey,privateKey}=generateKeyPairSync('ed25519');
@@ -40,7 +45,7 @@ async function fixture(t,channel='codex'){
       return input.operation==='signRequest'?{headers:{}}:{};
     }});
   const catalog={schemaVersion:1,eventProtocol:'hm-agent-v1',generatedAt:agreed,settings:{uploadIntervalMs:60000,catalogRefreshMs:300000,backfillWindowDays:30,countUnconfirmedCalls:false},
-    plugins:plugins.map(p=>({hanaRef:'h-'+p.name,githubRepo:'o/'+p.name,channel,pluginName:p.name,marketplace:'m',pluginId:p.name+'@m',mcpServers:[],skills:[p.skill]}))};
+    plugins:plugins.map(p=>({hanaRef:'h-'+p.name,githubRepo:'o/'+p.name,...(channel==='claude'?{repoSubdirectory:null}:{}),channel,pluginName:p.name,marketplace:'m',pluginId:p.name+'@m',mcpServers:[],skills:[p.skill]}))};
   const request=async(_origin,path,init)=>{
     if(path==='/v1/registry/agent-catalog')return catalog;
     if(path==='/v1/usage/settings')return {computeMaxTokensPerEvent:1000000};
@@ -189,7 +194,7 @@ test('Claude Code does not count typed skills from before the consent or before 
 test('Claude Code: a typed skill that also makes the Skill call stays one use, confirmed by the hook',async t=>{
   const f=await fixture(t,'claude');await f.start();
   const hook={hook_event_name:'PostToolUse',session_id:sid,transcript_path:f.journal,tool_use_id:'toolu_1',tool_name:'Skill',tool_input:{skill:'alpha:fruit'},tool_response:{success:true}};
-  const installed=[{pluginId:'alpha@m',pluginName:'alpha',marketplace:'m',root:'/x',mcpServers:[],skills:['fruit']}];
+  const installed=[{claudeSourceKey:claudeKey('o/alpha',null),pluginId:'alpha@m',pluginName:'alpha',marketplace:'m',root:'/x',mcpServers:[],skills:['fruit']}];
   await f.r.store.observe(hookCallIdentity(hook,'claude',Date.parse(clock(2))),projectHook(hook,'claude',installed,Date.parse(clock(2))),true,{outcome:hookOutcome(hook,'claude'),transcript:transcriptLocator(hook,'claude')});
   await f.write([typed(1,commandText('alpha:fruit')),reply(2,{stop_reason:'tool_use',content:[{type:'tool_use',id:'toolu_1',name:'Skill',input:{skill:'alpha:fruit'}}]}),
     claude(3,'user',{role:'user',content:[{type:'tool_result',tool_use_id:'toolu_1',content:'ok'}]},{toolUseResult:{}}),reply(4)]);

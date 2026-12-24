@@ -11,5 +11,6 @@ export * from './view.js';
 export * from './canonical.js';
 export * from './identity.js';
 export * from './events.js';
+export * from './source-cards.js';
 export * from './event-store.js';
 export * from './agent-event.js';

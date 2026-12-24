@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url';
 import {runInNewContext} from 'node:vm';
 import test from 'node:test';
 import {core as coreModule, root as testRoot} from './fixtures/helpers.mjs';
-const {createUsageEvent, EventStore, eventIdForLoader, eventIdForSeat, wireEvent} = coreModule;
+const {createUsageEvent, EventStore, eventIdForLoader, eventIdForSeat, sourceKey, wireEvent} = coreModule;
 const {createInventory} = await import(pathToFileURL(join(testRoot, 'lib/host/inventory.js')).href);
 const {createUsageReporter} = await import(pathToFileURL(join(testRoot, 'lib/host/upload.js')).href);
 
@@ -145,6 +145,8 @@ test('DCL4 a sent install remains the same fact across inventory restart and his
   const first = inventory(store, () => bundles, time);
   t.after(() => first.close());
   assert.equal((await first.scan()).events.length, 1);
+  // Matching the install source to its card signs the fact without changing its identity.
+  await store.resolveCards(deviceId, new Map([[sourceKey('test-third-party'), '22222222-2222-4222-8222-222222222222']]), event => ({...event, signature}));
   const event = store.getSnapshot().events[0];
   await store.applyUpload([event.eventId], {accepted: 1, duplicates: 0, rejected: [], durability: 'committed'}, new Date(clock).toISOString());
   clock += 3600000;

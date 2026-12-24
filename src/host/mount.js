@@ -1,5 +1,6 @@
 // @ts-check
 import { UsageError, UsageStore, EventStore, commitAfterSource, computeForTerminal, createUsageEvent, eventIdForSeat, eventNonceForSeat, projectTerminal, DEFAULT_EVENT_RETENTION_DAYS, DEFAULT_QUERY_LIMIT, MAX_QUERY_LIMIT } from '../core/index.js';
+import {bundleSourceKey} from '../core/source-cards.js';
 import { computeKey, splitComputeUsage } from '../core/compute.js';
 import { computeEventForTurn } from '../core/compute-event.js';
 import { mountToolFacts } from './tool-facts.js';
@@ -98,12 +99,16 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
       let event;
       try { event = computeEventForTurn({...use,channel:'dsh'},turnKey,occurredAt,share.compute); }
       catch (error) { if (error instanceof UsageError && error.code === 'INVALID_COMPUTE_USAGE') { note(error); continue; } throw error; }
-      events.push(signUsageEvent(core,createUsageEvent(use)));
-      events.push(signUsageEvent(core,createUsageEvent({
+      const key=await resolveSource(hanaRef);
+      const local=key?{sourceKey:key}:{};
+      const fact=createUsageEvent({...use,...local});
+      events.push(key?fact:signUsageEvent(core,fact));
+      const shareEvent=createUsageEvent({...local,
         ...use,action:'compute',eventId:event.eventId,nonce:event.nonce,compute:event.compute,tokens:share.compute.totalTokens??null,
-      })));
+      });
+      events.push(key?shareEvent:signUsageEvent(core,shareEvent));
     }
-    if (events.length) await eventStore.putBatch(events);
+    if (events.length&&!closing&&attribution.epoch===consentEpoch&&coreState().deviceId===deviceId&&coreState().consent==='granted')await eventStore.putBatch(events);
   }
   /** @param {import('@deepseek-ai/dsh-session').Session} session @param {number} [through] @param {Attribution} [attribution] */
   async function observeLive(session,through=Infinity,attribution) {
@@ -169,7 +174,13 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
   }
   // Callbacks are synchronous notifications; all async failures are observed by jobs.
   const stopCreated = ctx.on('agent/created', ({ agent }) => { schedule(agent.session); return undefined; });
-  const recordSeat=createRecordSeat({store:eventStore,getConsent:()=>{const value=coreState().consent;if(value==='unknown')throw new UsageError('CORE_UNAVAILABLE');return value;},getDeviceId:()=>coreState().deviceId,signEvent:event=>{const core=coreLink.get();if(core===null)throw new UsageError('CORE_UNAVAILABLE');return signUsageEvent(core,event);}});
+  /** @param {string} name */
+  async function resolveSource(name){
+    const manager=/** @type {{listBundles?():Promise<{name:string,installed:boolean,source?:unknown}[]>}|undefined} */(ctx.get('pluginManager'));
+    if(!manager?.listBundles)return undefined;
+    return bundleSourceKey(await manager.listBundles(),name);
+  }
+  const recordSeat=createRecordSeat({store:eventStore,resolveSource,getConsent:()=>{const value=coreState().consent;if(value==='unknown')throw new UsageError('CORE_UNAVAILABLE');return value;},getDeviceId:()=>coreState().deviceId,signEvent:event=>{const core=coreLink.get();if(core===null)throw new UsageError('CORE_UNAVAILABLE');return signUsageEvent(core,event);}});
   /** @param {import('./contracts.js').RecordInput} input */
   function record(input){
     if(closing)return Promise.resolve({disposition:/** @type {const} */('rejected'),code:'RECORD_FAILED'});

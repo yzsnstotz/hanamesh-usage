@@ -11,6 +11,9 @@ export interface UsageEvent {
   eventId: string;
   deviceId: string;
   hanaRef: string;
+  /** Local attribution only. Keep hanaRef and historical event ids stable. */
+  sourceKey?: string;
+  cardId?: string;
   action: Action;
   occurredAt: string;
   nonce: string;
@@ -42,7 +45,7 @@ const providerToken = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
 const modelToken = /^[A-Za-z0-9][A-Za-z0-9_.:/@+-]{0,127}$/;
 const secretLike = /(?:^sk-|^sk_|^bearer[.:-]|ghp_|github_pat_|xox[baprs]-|secret|password|api.?key|private.?key)/i;
 const REQUIRED_KEYS = ['schemaVersion','eventId','deviceId','hanaRef','action','occurredAt','nonce','signature','sourceHanaRef','targetRef','source','sourcePlugin','evidenceRef','upload'];
-const OPTIONAL_KEYS = ['receipt','compute','tokens'];
+const OPTIONAL_KEYS = ['receipt','compute','tokens','sourceKey','cardId'];
 const exact = (value: Record<string, unknown>, names: string[]) => Object.keys(value).sort().join('|') === [...names].sort().join('|');
 function exactWithOptional(value: Record<string, unknown>, required: string[], optional: string[]): boolean {
   const keys = Object.keys(value);
@@ -95,6 +98,9 @@ function validateEventShape(input: unknown, stored: boolean): asserts input is U
   if (!isObject(input) || !exactWithOptional(input, REQUIRED_KEYS, OPTIONAL_KEYS)) invalid();
   if (input.schemaVersion !== 1 || typeof input.eventId !== 'string' || !uuid.test(input.eventId)) invalid();
   if (typeof input.deviceId !== 'string' || input.deviceId.length < 8 || input.deviceId.length > 160 || !base64url.test(input.deviceId)) invalid();
+  if (Object.hasOwn(input,'sourceKey') && (typeof input.sourceKey!=='string'||!/^[a-f0-9]{64}$/.test(input.sourceKey))) invalid();
+  if (Object.hasOwn(input,'cardId') && (!input.sourceKey||typeof input.cardId!=='string'||!uuid.test(input.cardId))) invalid();
+  if (input.sourceKey && !input.cardId && input.signature!==null) invalid();
   if (!validHanaRef(input.hanaRef) || !['install','open','use','uninstall','compute'].includes(String(input.action))) invalid();
   if (!validIso(input.occurredAt) || !(validNonce(input.nonce) || stored && historicalNonce(input.nonce))) invalid();
   if (input.signature !== null && (typeof input.signature !== 'string' || !base64url.test(input.signature))) invalid();
@@ -134,14 +140,16 @@ export function wireEvent(input: UsageEvent): WireUsageEvent {
   // Short ids remain local test stubs; public Identity ids are SHA-256
   // base64url values. Refuse stubs before signing or forming an upload batch.
   if (!/^[A-Za-z0-9_-]{43}$/.test(input.deviceId)) invalid();
+  if(input.sourceKey&&!input.cardId)invalid();
+  const hanaRef=input.cardId??input.hanaRef;
   if (input.action === 'compute' && input.compute) {
-    const {deviceId,hanaRef,action,occurredAt,eventId,nonce,signature,compute} = input;
+    const {deviceId,action,occurredAt,eventId,nonce,signature,compute} = input;
     return {deviceId,hanaRef,action,occurredAt,eventId,nonce,signature,channel:'dsh',
       compute:structuredClone(compute),evidence:{level:'self-reported',scheme:null,ref:null,receipt:null}};
   }
   const receipt = input.receipt ?? null;
   return {
-    deviceId:input.deviceId, hanaRef:input.hanaRef, action:input.action, occurredAt:input.occurredAt, eventId:input.eventId, nonce:input.nonce, signature:input.signature,
+    deviceId:input.deviceId, hanaRef, action:input.action, occurredAt:input.occurredAt, eventId:input.eventId, nonce:input.nonce, signature:input.signature,
     ...(input.sourceHanaRef === null ? {} : { sourceHanaRef:input.sourceHanaRef }),
     ...(input.targetRef === null ? {} : { targetRef:input.targetRef }),
     ...(receipt === null ? {} : { receipt:{ providerId:receipt.providerId, model:receipt.model, count:receipt.count } }),

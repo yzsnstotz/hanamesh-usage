@@ -2,7 +2,7 @@ import {readFile,readdir,lstat} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {readJSON} from './store.mjs';
 import {remotePlugins} from './codex-remote.mjs';
-import {githubOwnerKey} from './catalog.mjs';
+import {claudeKey,githubOwnerKey} from './catalog.mjs';
 
 // Native multi-host manifest takes precedence (https://antigravity.google/docs/build-plugins/).
 async function antigravityOwner(root) {
@@ -43,9 +43,16 @@ export async function installedPlugins(channel,hostHome,options={}) {
   if(channel==='claude') {
     const installed=await readJSON(join(hostHome,'plugins/installed_plugins.json'),{plugins:{}});
     const settings=await readJSON(join(hostHome,'settings.json'),{});
+    const markets=new Map();
     for(const [id,rows] of Object.entries(installed.plugins)) {
       if(settings.enabledPlugins?.[id]===false)continue;
-      for(const row of rows) if(typeof row.installPath==='string')result.push(await describe(id,row.installPath));
+      for(const row of rows) if(typeof row.installPath==='string'){
+        const plugin=await describe(id,row.installPath);
+        if(!markets.has(plugin.marketplace))markets.set(plugin.marketplace,await claudeSources(hostHome,plugin.marketplace));
+        const key=markets.get(plugin.marketplace).get(plugin.pluginName);
+        if(key)plugin.claudeSourceKey=key;
+        result.push(plugin);
+      }
     }
   } else if(channel==='codex') {
     let config;try{config=await readFile(join(hostHome,'config.toml'),'utf8');}catch(error){if(error.code==='ENOENT')config='';else throw error;}
@@ -77,4 +84,34 @@ export async function installedPlugins(channel,hostHome,options={}) {
   } else throw new Error('AGENT_CHANNEL_REQUIRED');
   // Deduplicate identical install rows, retain different roots as ambiguity.
   return [...new Map(result.map(row=>[`${row.pluginId}:${row.root}`,row])).values()];
+}
+
+async function claudeSources(home,market){
+ const result=new Map();
+ try{
+  const known=await readJSON(join(home,'plugins/known_marketplaces.json'),{});
+  const meta=known?.[market];
+  const root=meta?.installLocation??join(home,'plugins/marketplaces',market);
+  const manifest=await readJSON(join(root,'.claude-plugin/marketplace.json'),null);
+  if(manifest?.name!==market||!Array.isArray(manifest.plugins))return result;
+  for(const entry of manifest.plugins){
+   if(!safeName(entry?.name))continue;
+   const source=entry.source;
+   let repo,path;
+   if(typeof source==='string'&&source.startsWith('./')){
+    // Only an explicitly relative plugin belongs to the marketplace tree.
+    if(meta?.source?.source==='github')repo=meta.source.repo;
+    path=source.slice(2);
+   }else if(source?.source==='github'){
+    repo=source.repo;path=source.path;
+   }else if(['url','git-subdir'].includes(source?.source)&&typeof source.url==='string'){
+    const match=/^(?:https:\/\/github\.com\/|git@github\.com:|(?:https:\/\/)?github:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(source.url);
+    repo=match?.[1]??(source.source==='git-subdir'?source.url:undefined);path=source.path;
+    if(source.source==='git-subdir'&&!path)repo=undefined;
+   }
+   if(typeof path==='string')path=path.replace(/^\.\//,'').replace(/\/$/,'');
+   result.set(entry.name,result.has(entry.name)?undefined:claudeKey(repo,path===''?null:path??null));
+  }
+  return result;
+ }catch{return new Map();}
 }

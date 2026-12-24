@@ -6,6 +6,8 @@ export const githubOwnerKey = owner => createHash('sha256').update(owner.toLower
 
 export function matchesCatalogIdentity(row,item) {
   if(item.channel!==row.channel)return false;
+  if(row.channel==='claude')return !row.remote&&!item.remotePluginId&&item.pluginId===row.pluginId&&
+    !!row.claudeSourceKey&&row.claudeSourceKey===claudeKey(item.githubRepo,item.repoSubdirectory);
   if(row.remote)return item.remotePluginId===row.remote.remotePluginId;
   if(item.remotePluginId!==undefined||item.pluginId!==row.pluginId)return false;
   // Older records and manifests without a recognizable repository retain name-based matching.
@@ -37,4 +39,12 @@ export function validateCatalog(value) {
     if(!token(p.pluginName)||!token(p.marketplace)||p.pluginId!==`${p.pluginName}@${p.marketplace}`||!/^\w[\w.-]*\/\w[\w.-]*$/.test(p.githubRepo)||!Array.isArray(p.mcpServers)||!p.mcpServers.every(token)||!Array.isArray(p.skills)||!p.skills.every(token))throw Error('AGENT_CATALOG_INVALID');
   }
   return plugins.length===value.plugins.length?value:{...value,plugins};
+}
+
+// Keep the plugin's repository unit at observation time. Only this digest
+// survives a reinstall. Git paths are case-sensitive.
+export function claudeKey(repo,path){
+ if(typeof repo!=='string'||!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repo))return;
+ if(path!==null&&(typeof path!=='string'||path.split('/').some(p=>p===''||p==='.'||p==='..'||/[\\\p{Cc}]/u.test(p))))return;
+ return createHash('sha256').update(JSON.stringify([repo.toLowerCase(),path])).digest('hex');
 }

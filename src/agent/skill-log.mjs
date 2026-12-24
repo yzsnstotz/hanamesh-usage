@@ -189,7 +189,7 @@ async function collectSession(r, session, next, agreedAt, inventories) {
       && row.feature === feature && (plugin.remote ? row.remote?.remotePluginId === plugin.remote.remotePluginId : row.pluginId === plugin.pluginId));
     if (same) continue; // The tool hook already confirmed this turn's use.
     const factId = skillFactId(channel, turnKey, owner ?? plugin.remote?.remotePluginId ?? plugin.pluginId, feature);
-    const row = {factId, channel, occurredAt, disposition:'attributed', pluginId:plugin.pluginId, feature, success:true, ...(plugin.remote ? {remote:plugin.remote} : {})};
+    const row = {factId, channel, occurredAt, disposition:'attributed', pluginId:plugin.pluginId, feature, success:true, ...(channel==='claude'&&plugin.claudeSourceKey?{claudeSourceKey:plugin.claudeSourceKey}:{}), ...(plugin.remote ? {remote:plugin.remote} : {})};
     await r.store.observe({factId, channel, occurredAt}, row, true, {transcript:{...locator, turnKey, ...(channel === 'claude' ? {stoppedAt:occurredAt} : {})}});
   }
 }

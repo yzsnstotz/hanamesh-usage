@@ -12,7 +12,7 @@ export interface WithdrawalState {
   deletedEvents: number | null;
   lastError: string | null;
 }
-export interface InventoryItem { hanaRef: string; version: string; entryId: string; disabled: boolean }
+export interface InventoryItem { sourceKey?:string; hanaRef: string; version: string; entryId: string; disabled: boolean }
 export interface EventSnapshot {
   schemaVersion: 1;
   events: UsageEvent[];
@@ -118,11 +118,28 @@ export class EventStore {
     this.tail = run.catch(() => {});
     return run.then(() => inserted);
   }
+  /** Resolve and sign in one durable update. Replays cannot retarget signed bytes. */
+  resolveCards(device:string,table:ReadonlyMap<string,string|null>,sign:(event:UsageEvent)=>UsageEvent):Promise<void>{
+    const run=this.tail.then(async()=>{
+      let changed=false;
+      const events=this.snapshot.events.map(event=>{
+        if(event.deviceId!==device||!event.sourceKey||event.upload.state!=='pending'||event.signature!==null)return event;
+        const cardId=table.get(event.sourceKey);
+        changed=true;
+        if(!cardId)return {...event,upload:{...event.upload,state:'rejected' as const,code:'SOURCE_MISMATCH',sentAt:new Date(this.now()).toISOString()}};
+        const signed=sign({...structuredClone(event),cardId});
+        if(!signed.signature||signed.cardId!==cardId||signed.eventId!==event.eventId||identity(signed)!==identity(event))throw new UsageError('CORE_SIGNATURE_INVALID');
+        return signed;
+      });
+      if(changed)await this.commit({...this.snapshot,events});
+    });
+    this.tail=run.catch(()=>{});return run;
+  }
   signPending(signer: (event: UsageEvent) => UsageEvent): Promise<number> {
     let count=0;
     const run=this.tail.then(async()=>{
       const events=this.snapshot.events.map(event=>{
-        if(event.upload.state!=='pending'||event.signature!==null)return structuredClone(event);
+        if(event.upload.state!=='pending'||event.signature!==null||event.sourceKey)return structuredClone(event);
         const signed=signer(structuredClone(event));validateEvent(signed);
         if(identity(signed)!==identity(event)||signed.eventId!==event.eventId||signed.nonce!==event.nonce||signed.upload.state!==event.upload.state||signed.signature===null)throw new UsageError('CORE_SIGNATURE_INVALID');
         count++;return structuredClone(signed);
@@ -138,7 +155,7 @@ export class EventStore {
     const run=this.tail.then(async()=>{
       if(!validIso(scannedAt))throw new UsageError('INVALID_INVENTORY');
       const seenItems=new Set<string>();
-      for(const item of items){if(item===null||typeof item!=='object'||Object.keys(item).sort().join('|')!==['hanaRef','version','entryId','disabled'].sort().join('|')||typeof item.hanaRef!=='string'||!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(item.hanaRef)||typeof item.version!=='string'||!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(item.version)||!safeMetadata(item.entryId)||typeof item.disabled!=='boolean'||seenItems.has(item.entryId))throw new UsageError('INVALID_INVENTORY');seenItems.add(item.entryId);}
+      for(const item of items){if(item===null||typeof item!=='object'||(item.sourceKey!==undefined&&(typeof item.sourceKey!=='string'||!/^[a-f0-9]{64}$/.test(item.sourceKey)))||Object.keys(item).filter(k=>k!=='sourceKey').sort().join('|')!==['hanaRef','version','entryId','disabled'].sort().join('|')||typeof item.hanaRef!=='string'||!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(item.hanaRef)||typeof item.version!=='string'||!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(item.version)||!safeMetadata(item.entryId)||typeof item.disabled!=='boolean'||seenItems.has(item.entryId))throw new UsageError('INVALID_INVENTORY');seenItems.add(item.entryId);}
       const cutoff=this.now()-this.eventRetentionDays*DAY_MS;
       const installIds=new Set(this.snapshot.inventory.installIds??[]);
       const events=this.snapshot.events.filter(event=>{

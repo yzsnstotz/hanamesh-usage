@@ -10,11 +10,12 @@ const validHana = value => typeof value === 'string' && value.length <= 128 && h
  *   store: import('../core/index.js').EventStore,
  *   getConsent(): 'granted'|'withheld',
  *   getDeviceId(): string|null,
+ *   resolveSource?(name:string):Promise<string|undefined>,
  *   now?(): number,
  *   signEvent(event: import('../core/index.js').UsageEvent): import('../core/index.js').UsageEvent,
  * }} options
  */
-export function createRecordSeat({store,getConsent,getDeviceId,now=Date.now,signEvent}) {
+export function createRecordSeat({store,getConsent,getDeviceId,resolveSource,now=Date.now,signEvent}) {
   let tail=Promise.resolve();
   /**
    * rc.7：三个可选归因键。`sourceHanaRef`（来源 Hana，npm 包名）、`targetRef`（目标应用/会话，有界 token）、
@@ -46,7 +47,10 @@ export function createRecordSeat({store,getConsent,getDeviceId,now=Date.now,sign
       if(typeof input.occurredAt!=='string')throw new UsageError('INVALID_RECORD_INPUT');
       const current=now();const occurredAt=input.occurredAt;const time=Date.parse(occurredAt);
       if(!Number.isFinite(time)||new Date(time).toISOString()!==occurredAt||time>current+5*60*1000) throw new UsageError('INVALID_RECORD_INPUT');
-      const event=signEvent(createUsageEvent({eventId,deviceId,hanaRef,action,occurredAt,nonce:eventNonceForSeat(eventId),signature:null,source:'seat',sourcePlugin,evidenceRef:idempotencyKey,sourceHanaRef,targetRef,receipt:receipt===null?null:{providerId:receipt.providerId,model:receipt.model,count:receipt.count}}));
+      const key=await resolveSource?.(hanaRef);
+      if(getConsent()!=='granted'||deviceId!==getDeviceId())return {disposition:'withheld'};
+      const fact=createUsageEvent({...(key?{sourceKey:key}:{}),eventId,deviceId,hanaRef,action,occurredAt,nonce:eventNonceForSeat(eventId),signature:null,source:'seat',sourcePlugin,evidenceRef:idempotencyKey,sourceHanaRef,targetRef,receipt:receipt===null?null:{providerId:receipt.providerId,model:receipt.model,count:receipt.count}});
+      const event=key?fact:signEvent(fact);
       const disposition=await store.put(event);
       return { disposition:disposition==='inserted'?'recorded':'duplicate',eventId };
     } catch (error) {

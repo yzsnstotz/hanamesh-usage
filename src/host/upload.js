@@ -1,4 +1,6 @@
 // @ts-check
+import {createCardCache} from '../core/source-cards.js';
+import {signUsageEvent} from './core-link.js';
 import { computeTokensForCap, maxComputeTokensPerEvent } from '../core/compute-event.js';
 import { UsageError, wireEvent } from '../core/index.js';
 
@@ -17,6 +19,7 @@ const maxBodyBytes=64*1024;
  * }} options
  */
 export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize,fetchImpl=fetch,now=Date.now}){
+  const cards=createCardCache(fetchImpl);
   let state=/** @type {'idle'|'uploading'|'backoff'|'offline'|'stopped'|'unconfirmed'} */('stopped');
   const confirmed=new Set(),unconfirmed=new Map();
   let sharedSettings=/** @type {import('./contracts.js').SharedUsageSettings|null} */(null),settingsOrigin=/** @type {string|null} */(null),settingsAt=0;
@@ -101,8 +104,8 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
     if(core.getConsent()!=='granted'){state='stopped';return /** @type {const} */('withheld');}
     const origin=core.getServerOrigin();if(origin===null){state='offline';return /** @type {const} */('offline');}
     /** @param {import('../core/index.js').UsageEvent[]} events */
-    const legacyBatch=events=>events.filter(event=>event.upload.state==='pending'&&event.action!=='compute')
-      .slice(0,uploadBatchSize).filter(event=>event.signature!==null);
+    const legacyBatch=events=>events.filter(event=>event.upload.state==='pending'&&event.action!=='compute'&&event.signature!==null)
+      .slice(0,uploadBatchSize);
     let snapshot=store.getSnapshot().events;
     let batch=legacyBatch(snapshot);
     // Reject an invalid local payload before any request, as in the original wire guard.
@@ -116,6 +119,18 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
     if(settings!==null&&typeof core.getDeviceId==='function'){
       try{await store.expirePending(core.getDeviceId(),settings.backfillWindowDays,now());}
       catch{return persistenceFailure([]);}
+      const device=core.getDeviceId();
+      if(store.getSnapshot().events.some(e=>e.deviceId===device&&e.sourceKey&&!e.signature&&e.upload.state==='pending')){
+        const table=await cards.load(origin,now());
+        if(link.get()!==core||core.getConsent()!=='granted'||core.getDeviceId()!==device||core.getServerOrigin()!==origin)return /** @type {const} */('withheld');
+        if(table)try{await store.resolveCards(device,table,event=>{
+          try{return signUsageEvent(core,event);}catch(error){throw error instanceof UsageError?error:new UsageError('CORE_UNAVAILABLE');}
+        });}catch(error){
+          // A signer that is briefly unavailable is not a local storage failure: keep the facts and retry later.
+          if(error instanceof UsageError&&error.code.startsWith('CORE_')){lastError='CORE_UNAVAILABLE';backoff();return /** @type {const} */('backoff');}
+          return persistenceFailure([]);
+        }
+      }
       snapshot=store.getSnapshot().events;
       batch=legacyBatch(snapshot);
     }
@@ -131,7 +146,7 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
       for (const event of computePending.slice(0,uploadBatchSize)) {
         if (!event.compute) continue;
         const use = paired.get(event.compute.useEventId);
-        if (!use || use.action!=='use' || use.deviceId!==event.deviceId || use.hanaRef!==event.hanaRef
+        if (!use || use.action!=='use' || use.deviceId!==event.deviceId || use.hanaRef!==event.hanaRef || use.cardId!==event.cardId
           || use.upload.state==='rejected') { refused.push({eventId:event.eventId,code:'USAGE_COMPUTE_USE_UNAVAILABLE'}); continue; }
         if (use.upload.state==='pending') continue;
         if (computeTokensForCap(event.compute)>cap) { refused.push({eventId:event.eventId,code:'USAGE_COMPUTE_OVER_EVENT_CAP'}); continue; }

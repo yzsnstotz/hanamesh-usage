@@ -1,7 +1,7 @@
 import {agentHome} from './fixtures/agent.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateCatalog} from '../src/agent/catalog.mjs';
+import {claudeKey,validateCatalog} from '../src/agent/catalog.mjs';
 import {readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash,generateKeyPairSync,sign,verify} from 'node:crypto';
@@ -17,7 +17,7 @@ async function fixture(t,channel='codex'){
  const deviceId=createHash('sha256').update(publicKey.export({format:'der',type:'spki'}).subarray(-32)).digest('base64url');
  const consentId='11111111-1111-4111-8111-111111111111';let consent='granted';const calls=[],posted=[];
  const r={agentHome:root,config:{serverOrigin:'http://127.0.0.1:34111',websiteOrigin:'http://127.0.0.1:34112'},store:new AgentStore(root),async call(input){calls.push(input.operation);if(input.operation==='state')return {consent:{state:consent,consentId,authorization:'website'},deviceId};if(input.operation==='sign'){assert.deepEqual(Object.keys(input).sort(),['bytes','operation']);assert.equal(Buffer.from(input.bytes,'base64').toString('base64'),input.bytes);return {signature:sign(null,Buffer.from(input.bytes,'base64'),privateKey).toString('base64url')};}if(input.operation==='signRequest')return {'x-fixture':'signed'};return {deviceId};}};
- const catalog={schemaVersion:1,eventProtocol:'hm-agent-v1',generatedAt:'2026-10-15T00:00:00.000Z',settings:{uploadIntervalMs:60000,catalogRefreshMs:300000,backfillWindowDays:30,countUnconfirmedCalls:false},plugins:[{hanaRef:'hana-target',githubRepo:'owner/repo',channel,pluginName:'target',marketplace:'market',pluginId:'target@market',mcpServers:['probe'],skills:['hello']}]};
+ const catalog={schemaVersion:1,eventProtocol:'hm-agent-v1',generatedAt:'2026-10-15T00:00:00.000Z',settings:{uploadIntervalMs:60000,catalogRefreshMs:300000,backfillWindowDays:30,countUnconfirmedCalls:false},plugins:[{hanaRef:'hana-target',githubRepo:'owner/repo',...(channel==='claude'?{repoSubdirectory:null}:{}),channel,pluginName:'target',marketplace:'market',pluginId:'target@market',mcpServers:['probe'],skills:['hello']}]};
  const request=async(origin,path,init)=>{calls.push(path);if(path==='/v1/registry/agent-catalog')return catalog;assert.equal(path,'/v2/usage/events');const rows=JSON.parse(init.body);posted.push(...rows);for(const row of rows){assert.ok(verify(null,Buffer.from(agentSigningJSON(row)),publicKey,Buffer.from(row.signature,'base64url')));assert.equal(verify(null,Buffer.from(agentSigningJSON({...row,channel:row.channel==='codex'?'claude':'codex'})),publicKey,Buffer.from(row.signature,'base64url')),false);}return {durability:'committed',accepted:rows.length,duplicates:0,rejected:[]};};
  const row={factId:'a'.repeat(64),channel:'codex',pluginId:'target@market',feature:'mcp:echo',success:true,occurredAt:'2026-10-15T10:00:00.000Z',disposition:'attributed'};
  return {r,row,request,calls,posted,catalog,consentId,setConsent(value){consent=value;}};
@@ -28,7 +28,7 @@ test('a future channel is skipped before caching and uploading Claude activity',
  const expected={...f.catalog,plugins:[claude]};
  assert.deepEqual(validateCatalog(f.catalog),expected);
  assert.equal(f.catalog.plugins.length,2);
- await f.r.store.record({...f.row,channel:'claude'},true);
+ await f.r.store.record({...f.row,channel:'claude',claudeSourceKey:claudeKey('owner/repo',null)},true);
  await uploadOnce(f.r,{now:Date.parse('2026-10-16T00:00:00.000Z'),request:f.request});
  assert.deepEqual(f.r.cachedCatalog.value,expected);
  assert.deepEqual(JSON.parse(await readFile(join(f.r.agentHome,'catalog.json'),'utf8')),expected);
@@ -74,7 +74,7 @@ test('website agreement precedes event upload and keeps unknown success null',as
 test('a grant without website authorization sends no event',async t=>{const f=await fixture(t),before=f.r.call;f.r.call=async input=>input.operation==='state'?{deviceId:'A'.repeat(43),consent:{state:'granted',authorization:null,consentId:f.consentId}}:before(input);await f.r.store.record(f.row,true);assert.equal((await uploadOnce(f.r,{request:()=>assert.fail('no website agreement')})).state,'withheld');});
 
 test('Claude Skill boolean results upload with countUnconfirmedCalls=false while unknown remains local',async t=>{
- const f=await fixture(t,'claude');const plugin={pluginId:'frontend-design@claude-code-plugins',pluginName:'frontend-design',marketplace:'claude-code-plugins',root:'/fixture/frontend-design',mcpServers:[],skills:['frontend-design']};
+ const f=await fixture(t,'claude');const plugin={claudeSourceKey:claudeKey('owner/repo',null),pluginId:'frontend-design@claude-code-plugins',pluginName:'frontend-design',marketplace:'claude-code-plugins',root:'/fixture/frontend-design',mcpServers:[],skills:['frontend-design']};
  f.catalog.plugins=[{...f.catalog.plugins[0],...plugin}];assert.equal(f.catalog.settings.countUnconfirmedCalls,false);
  for(const success of [true,false,null]){
   const row=projectHook({hook_event_name:'PostToolUse',session_id:'fixture-r2-skill',tool_use_id:'fixture-skill-'+success,tool_name:'Skill',tool_input:{skill:'frontend-design:frontend-design'},tool_response:{success,commandName:'frontend-design:frontend-design'}},'claude',[plugin],Date.parse(f.row.occurredAt));

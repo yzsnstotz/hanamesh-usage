@@ -167,3 +167,24 @@ test('uninstall uses the uninstall identity key',async()=>{
   const f=harness({global,bundles:[]});
   await f.inventory.scan();const [event]=f.store.getSnapshot().events;assert.equal(event.eventId,core.eventIdForLoader(DEVICE,'uninstall','a','1.0.0'));await f.inventory.close();
 });
+
+test('source upgrade keeps existing ids; new Git facts wait locally and uninstall uses the original source',async t=>{
+ const f=harness({bundles:[bundle('shared','1.0.0')]});t.after(()=>f.inventory.close());
+ await f.inventory.scan();
+ const src='github:private/other#abc&path:plugins/A';
+ f.setBundles([{...bundle('shared','1.0.0'),source:src}]);
+ assert.deepEqual(actions(await f.inventory.scan()),[]);
+ f.setBundles([{...bundle('shared','2.0.0'),source:src}]);
+ await f.inventory.scan();f.setBundles([]);await f.inventory.scan();
+ const [old,...pending]=f.store.getSnapshot().events;
+ assert.equal(core.wireEvent(old).hanaRef,'shared');
+ assert.equal(pending.length,2);
+ for(const event of pending){assert.equal(event.signature,null);assert.throws(()=>core.wireEvent(event));}
+ const id='22222222-2222-4222-8222-222222222222';
+ await f.store.resolveCards(DEVICE,new Map([[core.sourceKey(src),id]]),e=>({...e,signature:Buffer.alloc(64).toString('base64url')}));
+ for(const event of f.store.getSnapshot().events.slice(1)){
+  assert.equal(event.hanaRef,'shared');const wire=core.wireEvent(event);
+  assert.equal(wire.hanaRef,id);assert.doesNotMatch(JSON.stringify(wire),/sourceKey|private|plugins|shared|github/);
+ }
+ assert.doesNotMatch(JSON.stringify(f.store.getSnapshot()),/private|plugins\/A/);
+});

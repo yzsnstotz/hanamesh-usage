@@ -1,4 +1,5 @@
 // @ts-check
+import {bundleSourceKey} from '../core/source-cards.js';
 import {randomBytes} from 'node:crypto';
 import {createUsageEvent,eventIdForLoader,eventNonceFromBytes,validLoaderReference,UsageError} from '../core/index.js';
 import {signUsageEvent} from './core-link.js';
@@ -88,7 +89,8 @@ export function createInventory({ctx,store,link,inventoryIntervalMs,now=Date.now
         if(typeof bundle.name==='string')for(const item of acceptedItems)if(item.hanaRef===bundle.name){items.push({...item});carried.add(item.hanaRef);}
         continue;}
       const name=/** @type {string} */(bundle.name),version=/** @type {string} */(bundle.version);
-      items.push({hanaRef:name,version,entryId:`${BUNDLE_ENTRY}${name}`,disabled:bundle.enabled===false});
+      const key=bundleSourceKey(bundles,name);
+      items.push({...(key?{sourceKey:key}:{}),hanaRef:name,version,entryId:`${BUNDLE_ENTRY}${name}`,disabled:bundle.enabled===false});
     }
     items.sort((a,b)=>a.hanaRef.localeCompare(b.hanaRef)||a.version.localeCompare(b.version));
     const previous=(store.getSnapshot().inventory.last?.items??[]).filter(item=>item.entryId.startsWith(BUNDLE_ENTRY)&&validLoaderReference(item.hanaRef,item.version)),previousKeys=new Set(previous.map(item=>`${item.hanaRef}\0${item.version}`)),currentKeys=new Set(items.map(item=>`${item.hanaRef}\0${item.version}`)),currentNames=new Set(items.map(item=>item.hanaRef));
@@ -105,7 +107,9 @@ export function createInventory({ctx,store,link,inventoryIntervalMs,now=Date.now
       // event into the store: updateInventory must remain free to prune terminal
       // events after the 90-day retention window. A carried-forward (skipped) record was not observed: no event.
       for(const item of items){if(carried.has(item.hanaRef))continue;const eventId=eventIdForLoader(deviceId,'install',item.hanaRef,item.version),existing=existingIds.has(eventId);if(existing)observedDuplicates++;else if(!changes.some(change=>change.action==='install'&&change.hanaRef===item.hanaRef&&change.version===item.version))changes.push({action:/** @type {const} */('install'),hanaRef:item.hanaRef,version:item.version});}
-      for(const change of changes){const eventId=eventIdForLoader(deviceId,change.action,change.hanaRef,change.version);if(existingIds.has(eventId))continue;const event=signUsageEvent(core,createUsageEvent({deviceId,hanaRef:change.hanaRef,action:change.action,occurredAt:scannedAt,eventId,nonce:eventNonceFromBytes(randomBytes(16)),signature:null,source:'loader',sourcePlugin:null,evidenceRef:`${change.hanaRef}@${change.version}`}));inputs.push(event);byId.set(eventId,change);}
+      for(const change of changes){const eventId=eventIdForLoader(deviceId,change.action,change.hanaRef,change.version);if(existingIds.has(eventId))continue;const observed=(change.action==='install'?items:previous).find(item=>item.hanaRef===change.hanaRef);
+        const fact=createUsageEvent({...(observed?.sourceKey?{sourceKey:observed.sourceKey}:{}),deviceId,hanaRef:change.hanaRef,action:change.action,occurredAt:scannedAt,eventId,nonce:eventNonceFromBytes(randomBytes(16)),signature:null,source:'loader',sourcePlugin:null,evidenceRef:`${change.hanaRef}@${change.version}`});
+        const event=fact.sourceKey?fact:signUsageEvent(core,fact);inputs.push(event);byId.set(eventId,change);}
     }
     // Migration from the loader inventory (rc.26 and earlier): it recorded the whole composed platform. Its never-sent
     // install/uninstall events for packages that are not profile-installed bundles were never user installs; retract them.
