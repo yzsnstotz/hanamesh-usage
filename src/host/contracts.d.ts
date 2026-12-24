@@ -23,8 +23,9 @@ export interface PanelEvent {
 }
 /** `host`: what DSH said when its version is outside the plugin's range; `tooOld` only when updating DSH is the fix. */
 export interface SkippedPlugin {name:string|null;reason:string;host?:{required:string;running:string;tooOld:boolean}}
-/** `available` is false when the server asks for another explanation version. `confirmed` includes the usage consent. */
-export interface PluginErrorState {available:boolean;noticeVersion:string;confirmed:boolean}
+/** `available` is false when the server asks for another explanation version. `confirmed` includes the usage consent.
+ * `stopping`: switched off and nothing is sent, but the unsent reports are not removed from this computer yet. */
+export interface PluginErrorState {available:boolean;noticeVersion:string;confirmed:boolean;stopping:boolean}
 export interface UsagePolicy {eventRetentionDays:number;queryLimit:number;maxQueryLimit:number}
 export interface PanelSnapshot {
   policy:UsagePolicy;

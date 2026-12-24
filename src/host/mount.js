@@ -25,7 +25,7 @@ import { readContributions } from './contributions.js';
  * @param {Required<import('./contracts.js').Config>} config
  * @param {{status(): 'absent'|'incompatible'|'present',get(): import('./core-link.js').CoreService|null,onChange(listener:(status:'absent'|'incompatible'|'present',core:import('./core-link.js').CoreService|null)=>void):()=>void,close():void}} coreLink
  * @param {(accept:(fact:unknown)=>void)=>ReturnType<typeof mountCommandFacts>} [commandSource]
- * @param {{global:import('../core/index.js').PluginErrorPort,close():Promise<void>,facts:import('../core/index.js').PluginErrorFacts}|null} [errorDomain]
+ * @param {{global:import('../core/index.js').PluginErrorPort,stopMark?:import('../core/index.js').PluginErrorStopPort|null,close():Promise<void>,facts:import('../core/index.js').PluginErrorFacts}|null} [errorDomain]
  */
 export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSource = accept=>mountCommandFacts(ctx,accept,config.maxPending), errorDomain = null) {
   const eventRetentionDays=config.eventRetentionDays??DEFAULT_EVENT_RETENTION_DAYS,queryLimit=config.queryLimit??DEFAULT_QUERY_LIMIT;
@@ -222,7 +222,7 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
     return mountPagesRemote(child,pages);
   });
   const reporter=createUsageReporter({store:eventStore,link:coreLink,uploadIntervalMs:config.uploadIntervalMs,uploadBatchSize:config.uploadBatchSize,onProblem:errorCode=>{void errors.report({errorCode,stage:'upload'});}});
-  const errors=createPluginErrors({global:errorDomain?.global??null,link:coreLink,facts:errorDomain?.facts??{hostVersion:null,pluginVersion:null,os:'linux'},settings:()=>reporter.health().settings,cards:reporter.cardTable});
+  const errors=createPluginErrors({global:errorDomain?.global??null,stopMark:errorDomain?.stopMark??null,link:coreLink,facts:errorDomain?.facts??{hostVersion:null,pluginVersion:null,os:'linux'},settings:()=>reporter.health().settings,cards:reporter.cardTable});
   const inventory=createInventory({ctx,store:eventStore,link:coreLink,inventoryIntervalMs:config.inventoryIntervalMs,note:code=>note(new UsageError(code)),onProblem:problem=>errors.report({...problem,stage:'load'})});
   /** @type {(()=>void)|null} */let stopConsent=null;
   /** @param {'absent'|'incompatible'|'present'} status @param {import('./core-link.js').CoreService|null} core */
@@ -322,7 +322,7 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
       if (closing) return;
       closing = true;
       stopEvent(); stopCreated();tools.close();commandFacts.close();pages.close();await stopPages.dispose();stopCore();stopConsent?.();reporter.stop();errors.stop();coreLink.close();
-      try { await jobs; await inventory.close(); await reporter.drain(); await errors.drain(); await store.close(); await eventStore.drain(); }
+      try { await jobs; await inventory.close(); await reporter.drain(); await errors.close(); await store.close(); await eventStore.drain(); }
       finally { await Promise.all([domain.close(),eventDomain.close(),errorDomain?.close()]); }
     },
   };

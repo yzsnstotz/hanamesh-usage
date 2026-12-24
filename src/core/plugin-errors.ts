@@ -22,6 +22,8 @@ export interface PluginErrorSnapshot {
   schemaVersion:1;
   /** The explanation version confirmed on this device; null = nothing is kept or sent. */
   noticeVersion:string|null;
+  /** When usage recording had last been switched at that moment; null = never. Another time makes the confirmation void. */
+  consentAt:string|null;
   /** A version the server no longer accepts; confirming it again would not help. */
   refusedVersion:string|null;
   /** UTC day and how many different errors were kept that day. */
@@ -31,7 +33,13 @@ export interface PluginErrorSnapshot {
   rows:PluginErrorRow[];
 }
 export interface PluginErrorPort { get():PluginErrorSnapshot; set(value:PluginErrorSnapshot):Promise<void> }
-export const initialPluginErrors = ():PluginErrorSnapshot => ({schemaVersion:1,noticeVersion:null,refusedVersion:null,day:null,dayRows:0,haltedDay:null,rows:[]});
+/** Kept apart from the reports: set only when switching off could not be written there. */
+export interface PluginErrorStop { schemaVersion:1; stopped:boolean }
+export interface PluginErrorStopPort { get():PluginErrorStop; set(value:PluginErrorStop):Promise<void> }
+export const initialPluginErrorStop = ():PluginErrorStop => ({schemaVersion:1,stopped:false});
+export const isPluginErrorStop = (value:unknown):value is PluginErrorStop => value!==null&&typeof value==='object'&&keys(value,'schemaVersion|stopped')
+  &&(value as PluginErrorStop).schemaVersion===1&&typeof (value as PluginErrorStop).stopped==='boolean';
+export const initialPluginErrors = ():PluginErrorSnapshot => ({schemaVersion:1,noticeVersion:null,consentAt:null,refusedVersion:null,day:null,dayRows:0,haltedDay:null,rows:[]});
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const localVersion = /^\d+\.\d+(?:\.\d+){0,2}(?:[-+][0-9A-Za-z.-]+){0,2}$/;
@@ -55,8 +63,9 @@ const keys = (value:object,required:string,optional:string[]=[]) => Object.keys(
 export function validatePluginErrors(value:unknown):asserts value is PluginErrorSnapshot {
   const bad = () => new UsageError('INVALID_PLUGIN_ERRORS');
   const v = value as PluginErrorSnapshot;
-  if (v===null||typeof v!=='object'||!keys(v,'day|dayRows|haltedDay|noticeVersion|refusedVersion|rows|schemaVersion')||v.schemaVersion!==1
+  if (v===null||typeof v!=='object'||!keys(v,'consentAt|day|dayRows|haltedDay|noticeVersion|refusedVersion|rows|schemaVersion')||v.schemaVersion!==1
     ||[v.noticeVersion,v.refusedVersion].some(name=>name!==null&&(typeof name!=='string'||!noticeName.test(name)))
+    ||v.consentAt!==null&&(typeof v.consentAt!=='string'||!Number.isFinite(Date.parse(v.consentAt)))
     ||[v.day,v.haltedDay].some(day=>day!==null&&(typeof day!=='string'||!dayName.test(day)))
     ||!count(v.dayRows,0)||!Array.isArray(v.rows)) throw bad();
   for (const row of v.rows) if (row===null||typeof row!=='object'
@@ -97,14 +106,14 @@ export class PluginErrorStore {
   }
   getSnapshot():PluginErrorSnapshot { return structuredClone(this.snapshot); }
   confirmed():boolean { return this.snapshot.noticeVersion!==null; }
-  confirm(name:string):Promise<void> {
+  confirm(name:string,consentAt:string|null):Promise<void> {
     if (name!==PLUGIN_ERROR_NOTICE||name===this.snapshot.refusedVersion) return Promise.reject(new UsageError('PLUGIN_ERROR_NOTICE_CHANGED'));
-    return this.change(next=>{ next.noticeVersion = name; next.refusedVersion = null; });
+    return this.change(next=>{ next.noticeVersion = name; next.consentAt = consentAt; next.refusedVersion = null; });
   }
   /** Usage recording or error reports were switched off: nothing unsent survives, and a later start needs a new confirmation. */
-  clear():Promise<void> { return this.change(next=>{ next.noticeVersion = null; next.rows = []; }); }
+  clear():Promise<void> { return this.change(next=>{ next.noticeVersion = null; next.consentAt = null; next.rows = []; }); }
   /** The server wants another explanation version: stop, and do not ask about the same one again. */
-  refuse():Promise<void> { return this.change(next=>{ next.refusedVersion = next.noticeVersion; next.noticeVersion = null; next.rows = []; }); }
+  refuse():Promise<void> { return this.change(next=>{ next.refusedVersion = next.noticeVersion; next.noticeVersion = null; next.consentAt = null; next.rows = []; }); }
   halt(now:number):Promise<void> { return this.change(next=>{ next.haltedDay = dayOf(now); }); }
   halted(now:number):boolean { return this.snapshot.haltedDay===dayOf(now); }
   record(input:unknown,facts:PluginErrorFacts,now:number,allowed:()=>boolean):Promise<boolean> {

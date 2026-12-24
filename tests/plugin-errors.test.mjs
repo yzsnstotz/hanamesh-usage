@@ -13,10 +13,10 @@ const policy={version:1,uploadIntervalMs:60000,catalogRefreshMs:300000,backfillW
 const refusal=(status,code)=>()=>Response.json({error:{code}},{status});
 const accept=body=>Response.json({accepted:body.reports.length,updated:0,durability:'committed'});
 function memory(value=initialPluginErrors()){const file={value,failing:false,get:()=>file.value,set:async next=>{if(file.failing)throw Error('DISK');validatePluginErrors(next);file.value=structuredClone(next);}};return file;}
-function setup({snapshot,answer=accept,cards=async()=>new Map()}={}){
+function setup({snapshot,stopMark=null,answer=accept,cards=async()=>new Map()}={}){
  let time=start,consent='granted',current=device;const file=memory(snapshot),calls=[],f={answer};
- const core={getConsent:()=>consent,getDeviceId:()=>current,getServerOrigin:()=>'https://usage.example',getSession:()=>({registration:'registered'}),signRequest:async()=>{f.signing?.();return {'x-hm-device-id':current};}};
- const errors=createPluginErrors({global:file,link:{get:()=>core},facts,settings:()=>policy,cards,now:()=>time,fetchImpl:async(url,options)=>{const body=JSON.parse(options.body);calls.push({url:String(url),options,body});return f.answer(body);}});
+ const core={getConsent:()=>consent,getConsentChangedAt:()=>f.changedAt??null,getDeviceId:()=>current,getServerOrigin:()=>'https://usage.example',getSession:()=>({registration:'registered'}),signRequest:async()=>{f.signing?.();return {'x-hm-device-id':current};}};
+ const errors=createPluginErrors({global:file,stopMark,link:{get:()=>core},facts,settings:()=>policy,cards,now:()=>time,fetchImpl:async(url,options)=>{const body=JSON.parse(options.body);calls.push({url:String(url),options,body});return f.answer(body);}});
  return Object.assign(f,{errors,file,calls,setConsent:value=>{consent=value;},setDevice:value=>{current=value;},advance:ms=>{time+=ms;}});
 }
 const failure={errorCode:'NETWORK',stage:'install'};
@@ -92,6 +92,33 @@ test('a switch-off while a report is being signed stops it, and the page\'s own 
  f.signing=undefined;f.setConsent('granted');assert.equal((await f.errors.choose(null)).confirmed,false);f.errors.stop();
  assert.deepEqual(f.file.value.rows,[]);await f.errors.runOnce();assert.equal(f.calls.length,0);
 });
+test('stopping does not wait for a card table that is still downloading, and sends nothing afterwards',{timeout:5000},async()=>{
+ let arrive;const f=setup({snapshot:{...initialPluginErrors(),noticeVersion:notice},cards:()=>new Promise(resolve=>{arrive=resolve;})});
+ await f.errors.report({errorCode:'UNKNOWN',stage:'load',sourceKey:'a'.repeat(64)});const run=f.errors.runOnce();
+ while(!arrive)await new Promise(resolve=>setImmediate(resolve));
+ assert.equal((await f.errors.choose(null)).confirmed,false);assert.deepEqual([f.file.value.rows,f.file.value.noticeVersion],[[],null]);
+ arrive(new Map());await run;f.errors.stop();assert.equal(f.calls.length,0);assert.deepEqual(f.file.value.rows,[]);
+});
+test('a stop that could not be saved says so, sends nothing, and is finished by the next run or the next start',async()=>{
+ const mark={value:{schemaVersion:1,stopped:false},get:()=>mark.value,set:async next=>{mark.value=next;}},snapshot={...initialPluginErrors(),noticeVersion:notice};
+ const f=setup({snapshot,stopMark:mark});await f.errors.report(failure);f.file.failing=true;
+ const answer=await f.errors.choose(null);assert.deepEqual([answer.confirmed,answer.stopping],[false,true]);
+ await assert.rejects(f.errors.choose(notice),{code:'PLUGIN_ERRORS_NOT_SAVED'});
+ await f.errors.runOnce();assert.equal(f.calls.length,0);assert.equal(await f.errors.report(failure),false);assert.equal(f.file.value.rows.length,1);
+ await f.errors.close();assert.equal(mark.value.stopped,true);
+ const next=setup({snapshot:f.file.value,stopMark:mark});assert.equal(next.errors.state().stopping,true);assert.equal(await next.errors.report(failure),false);
+ await next.errors.runOnce();assert.equal(next.calls.length,0);
+ assert.deepEqual([next.file.value.rows,next.file.value.noticeVersion,mark.value.stopped,next.errors.state().stopping],[[],null,false,false]);
+ assert.equal((await next.errors.choose(notice)).confirmed,true);next.errors.stop();await next.errors.report(failure);await next.errors.runOnce();assert.equal(next.calls.length,1);
+ const again=setup({snapshot});await again.errors.report(failure);again.file.failing=true;await again.errors.choose(null);again.file.failing=false;await again.errors.close();
+ assert.deepEqual([again.file.value.rows,again.file.value.noticeVersion],[[],null],'closing DSH tries once more');
+});
+test('a confirmation given before usage recording was switched off and on again no longer counts',async()=>{
+ const f=setup();f.changedAt='2026-12-25T01:00:00.000Z';await f.errors.choose(notice);f.errors.stop();assert.equal(await f.errors.report(failure),true);
+ const next=setup({snapshot:f.file.value});next.changedAt='2026-12-25T02:00:00.000Z';
+ assert.equal(next.errors.state().confirmed,false);assert.equal(await next.errors.report(failure),false);await next.errors.runOnce();
+ assert.equal(next.calls.length,0);assert.deepEqual([next.file.value.rows,next.file.value.noticeVersion],[[],null]);
+});
 test('a refused report never touches usage uploads',async()=>{
  for(const answer of [refusal(400,'USAGE_INPUT_INVALID'),refusal(404,'USAGE_NOT_FOUND'),refusal(503,'X'),refusal(429,'USAGE_RATE_LIMITED'),()=>{throw Error('offline');}]){
   let events={schemaVersion:1,events:[],withdrawal:null,inventory:{last:null}};
@@ -122,7 +149,7 @@ test('each server answer ends the way the contract says',async()=>{
  const after=async answer=>{const f=setup({snapshot:{...initialPluginErrors(),noticeVersion:notice},answer});await f.errors.report(failure);await f.errors.runOnce();return f;};
  for(const answer of [refusal(404,'X'),refusal(400,'USAGE_INPUT_INVALID')])assert.deepEqual((await after(answer)).file.value.rows,[]);
  const refused=await after(refusal(409,'USAGE_PLUGIN_ERROR_NOTICE_REQUIRED'));
- assert.deepEqual([refused.file.value.rows,refused.errors.state()],[[],{available:false,noticeVersion:notice,confirmed:false}]);
+ assert.deepEqual([refused.file.value.rows,refused.errors.state()],[[],{available:false,noticeVersion:notice,confirmed:false,stopping:false}]);
  await assert.rejects(refused.errors.choose(notice));refused.advance(86400000);await refused.errors.runOnce();assert.equal(refused.calls.length,1);
  const full=await after(refusal(429,'USAGE_PLUGIN_ERROR_DAILY_LIMIT'));full.advance(3600000);await full.errors.runOnce();assert.equal(full.calls.length,1);
  full.advance(86400000);full.answer=accept;await full.errors.runOnce();assert.equal(full.calls.length,2);assert.equal(full.file.value.rows[0]?.sent??1,1);
@@ -153,7 +180,7 @@ test('a host is called too old only when every allowed range starts above it',()
 });
 test('a damaged or unwritable file switches off only this feature',async()=>{
  const broken=setup({snapshot:{nonsense:1}});assert.equal(await broken.errors.report(failure),false);await broken.errors.runOnce();await broken.errors.clear();
- assert.deepEqual(broken.errors.state(),{available:false,noticeVersion:notice,confirmed:false});
+ assert.deepEqual(broken.errors.state(),{available:false,noticeVersion:notice,confirmed:false,stopping:false});
  const f=setup({snapshot:{...initialPluginErrors(),noticeVersion:notice}});f.file.failing=true;assert.equal(await f.errors.report(failure),false);
  f.setConsent('withheld');await f.errors.clear();f.setConsent('granted');f.file.failing=false;
  assert.equal(await f.errors.report(failure),false,'a confirmation that could not be removed is not used again');

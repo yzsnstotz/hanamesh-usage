@@ -10,7 +10,7 @@ import { PLUGIN_ERROR_NOTICE, signingJSON, validTargetRef, DEFAULT_EVENT_RETENTI
  * @param {import('./contracts.js').PluginErrorState} [pluginErrors]
  * @returns {import('./contracts.js').PanelSnapshot}
  */
-export function projectUsagePanel(health, events, core, policy={eventRetentionDays:DEFAULT_EVENT_RETENTION_DAYS,queryLimit:DEFAULT_QUERY_LIMIT,maxQueryLimit:MAX_QUERY_LIMIT}, pluginErrors={available:false,noticeVersion:PLUGIN_ERROR_NOTICE,confirmed:false}) {
+export function projectUsagePanel(health, events, core, policy={eventRetentionDays:DEFAULT_EVENT_RETENTION_DAYS,queryLimit:DEFAULT_QUERY_LIMIT,maxQueryLimit:MAX_QUERY_LIMIT}, pluginErrors={available:false,noticeVersion:PLUGIN_ERROR_NOTICE,confirmed:false,stopping:false}) {
   let principalId=null, key=null;
   if(core!==null){
     try {const session=core.getSession();if(session.deviceId===health.deviceId&&validTargetRef(session.principalId))principalId=session.principalId;} catch {}

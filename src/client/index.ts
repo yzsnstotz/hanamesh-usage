@@ -127,11 +127,12 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "nav.label":"使用记录",
     "errors.title":"插件报错",
     "errors.body":"插件安装、升级、加载、上报或绑定出错时，把错误报给 HanaMesh，帮我们修好它。只报这几样：错误类别、出错的步骤、DSH 版本、HanaMesh 版本、系统（Mac、Windows 或 Linux）、发生在哪个小时、次数；能认出是目录里的哪个插件时，加上它的目录编号。随报告带上设备编号和签名。不报错误原文、对话、文件路径、仓库地址、命令、账号名和机器名。",
-    "errors.stopNote":"停止后，没发出的会删掉，不再上报。已经发出的，要关闭上面的使用记录才会删除。",
+    "errors.stopNote":"停止后不再上报，使用记录和积分照常。还没发出的会从这台电脑删掉；已经上传的，服务器保存约 90 天。想提前删，请关掉使用记录，或在网站解绑这台设备。",
     "errors.confirm":"我看过了，开始上报",
     "errors.stop":"停止上报插件报错",
     "errors.on":"● 正在上报插件报错",
     "errors.failed":"没有保存成功，设置没有改变。请再试一次。",
+    "errors.stopping":"停止没有保存成功。现在已经不再发送，但没发的报错还留在这台电脑上。DSH 会自动再删，你也可以再点一次停止。",
     "errors.unavailable":"现在不能上报插件报错，使用记录和积分不受影响。更新 HanaMesh 后再看。",
     "errors.problems":"没能加载的插件",
     "errors.hostOld":"DSH 版本太旧。它需要 DSH {required}，你现在是 {running}。请先升级 DSH。",
@@ -232,11 +233,12 @@ export const usageMessages:Record<'zh'|'en',Record<string,string>>={
     "nav.label":"Usage",
     "errors.title":"Plugin errors",
     "errors.body":"When a plugin fails to install, upgrade, load, upload or link, report the error to HanaMesh so we can fix it. Only these are sent: the kind of error, the step that failed, the DSH version, the HanaMesh version, the system (Mac, Windows or Linux), the hour it happened and how many times; and the catalog ID when the plugin is one in our catalog. Each report carries the device ID and signature. Error text, conversations, file paths, repository addresses, commands, account names and computer names are never sent.",
-    "errors.stopNote":"Stopping deletes what has not been sent and ends reporting. Reports already sent are deleted when you turn off usage recording above.",
+    "errors.stopNote":"After you stop, nothing more is reported; usage recording and points continue as before. Errors not yet sent are deleted from this computer; those already uploaded are kept for about 90 days. To delete them sooner, turn off usage recording or unlink this device on the website.",
     "errors.confirm":"I have read this. Start reporting",
     "errors.stop":"Stop reporting plugin errors",
     "errors.on":"● Reporting plugin errors",
     "errors.failed":"That was not saved, and nothing changed. Try again.",
+    "errors.stopping":"The stop was not saved. Nothing is being sent now, but unsent errors are still on this computer. DSH will try to delete them again; you can also select Stop again.",
     "errors.unavailable":"Plugin errors can't be reported right now. Usage records and points are not affected. Check again after updating HanaMesh.",
     "errors.problems":"Plugins that did not load",
     "errors.hostOld":"DSH is too old. This plugin needs DSH {required}; you have {running}. Update DSH first.",
@@ -308,7 +310,7 @@ export interface UsageRecordsSnapshot {
   rows:UsageRecordRow[];
   pluginErrors:PluginErrorChoice;problems:PluginProblem[];
 }
-export interface PluginErrorChoice {available:boolean;noticeVersion:string;confirmed:boolean}
+export interface PluginErrorChoice {available:boolean;noticeVersion:string;confirmed:boolean;stopping:boolean}
 export interface PluginProblem {name:string;reason:string;host:{required:string;running:string;tooOld:boolean}|null}
 /** Action and server reason texts live in usageMessages. Unknown tokens are shown as-is rather than hidden. */
 const known=(prefix:string,code:string):string|null=>Object.hasOwn(usageMessages.zh,`${prefix}.${code}`)?t(`${prefix}.${code}`):null;
@@ -327,7 +329,7 @@ export function uploadText(row:UsageRecordRow,note?:string,backfillWindowDays:nu
   return row.code?t('upload.pendingReason',{reason:usageReason(row.code)}):t('upload.pending');
 }
 function pluginErrorChoice(value:unknown):PluginErrorChoice {
-  return object(value)&&typeof value.noticeVersion==='string'?{available:value.available===true,noticeVersion:value.noticeVersion,confirmed:value.confirmed===true}:{available:false,noticeVersion:'',confirmed:false};
+  return object(value)&&typeof value.noticeVersion==='string'?{available:value.available===true,noticeVersion:value.noticeVersion,confirmed:value.confirmed===true,stopping:value.stopping===true}:{available:false,noticeVersion:'',confirmed:false,stopping:false};
 }
 function pluginProblems(inventory:unknown):PluginProblem[] {
   const rows=object(inventory)&&Array.isArray(inventory.skipped)?inventory.skipped:[];
@@ -356,8 +358,8 @@ export function PluginErrors({granted,choice,problems}:{granted:boolean;choice:P
     problems.length?h('div',null,h('b',null,t('errors.problems')),h('ul',null,...problems.map(problem=>h('li',{key:problem.name},h('b',null,problem.name),' ',problemText(problem))))):null,
     !granted?null:!state.available?h('p',null,t('errors.unavailable')):h('div',null,
       h('p',null,t('errors.body')),h('p',null,t('errors.stopNote')),
-      state.confirmed?h('p',{role:'status'},t('errors.on')):null,
-      h('button',{type:'button',disabled:busy,onClick:()=>void choose(state.confirmed?null:state.noticeVersion)},t(state.confirmed?'errors.stop':'errors.confirm')),
+      state.stopping?h('p',{role:'alert'},t('errors.stopping')):state.confirmed?h('p',{role:'status'},t('errors.on')):null,
+      h('button',{type:'button',disabled:busy,onClick:()=>void choose(state.confirmed||state.stopping?null:state.noticeVersion)},t(state.confirmed||state.stopping?'errors.stop':'errors.confirm')),
       failed?h('p',{role:'alert'},t('errors.failed')):null));
 }
 async function fetchUsageRecords(signal:AbortSignal):Promise<UsageRecordsSnapshot> {
