@@ -1,0 +1,14 @@
+{
+  "pluginVersion": "0.4.4",
+  "usage": {
+    "version": "0.5.7",
+    "sourceSha256": "5d50f64e1d085a7a7592533efa70cc42db518dd1e08009e948e29e7c178b7ebc"
+  },
+  "core": {
+    "name": "@hanamesh/core",
+    "version": "0.6.3",
+    "agentProtocolVersion": 2,
+    "tarballSha256": "14690590f8912d6ba9ae8c28c1a2440d8bc739312b357384c8a09dc2769c6174",
+    "sourceRevision": "71d0a1db9dbb87ed258b3d808c3270ba681b15b2"
+  }
+}
