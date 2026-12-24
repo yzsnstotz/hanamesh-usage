@@ -97,7 +97,9 @@ export function createPluginErrors({global,stopMark=null,link,facts,settings,car
   async function clear(){stop();failures=0;nextAt=0;return remove();}
   /** @param {unknown} notice the explanation version the person confirmed, or null to stop */
   async function choose(notice){
-    const saved=notice!==null&&!removing||await clear();
+    // What an earlier, now void confirmation left behind goes first; it must not leave under the new one.
+    const stale=removing||store!==null&&store.confirmed()&&!sameConsent();
+    const saved=notice!==null&&!stale||await clear();
     if(saved&&notice!==null&&store&&granted()&&typeof notice==='string')await store.confirm(notice,consentAt()??null);
     if(granted())start();
     if(!saved&&notice!==null)throw new UsageError('PLUGIN_ERRORS_NOT_SAVED');

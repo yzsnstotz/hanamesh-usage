@@ -118,6 +118,9 @@ test('a confirmation given before usage recording was switched off and on again 
  const next=setup({snapshot:f.file.value});next.changedAt='2026-12-25T02:00:00.000Z';
  assert.equal(next.errors.state().confirmed,false);assert.equal(await next.errors.report(failure),false);await next.errors.runOnce();
  assert.equal(next.calls.length,0);assert.deepEqual([next.file.value.rows,next.file.value.noticeVersion],[[],null]);
+ const early=setup({snapshot:f.file.value});early.changedAt='2026-12-25T02:00:00.000Z';
+ assert.equal((await early.errors.choose(notice)).confirmed,true);early.errors.stop();assert.deepEqual(early.file.value.rows,[],'confirming again before the first run removes the old reports too');
+ await early.errors.runOnce();assert.equal(early.calls.length,0);assert.equal(early.errors.state().confirmed,true);
 });
 test('a refused report never touches usage uploads',async()=>{
  for(const answer of [refusal(400,'USAGE_INPUT_INVALID'),refusal(404,'USAGE_NOT_FOUND'),refusal(503,'X'),refusal(429,'USAGE_RATE_LIMITED'),()=>{throw Error('offline');}]){
