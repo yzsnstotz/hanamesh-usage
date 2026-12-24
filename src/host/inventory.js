@@ -1,5 +1,5 @@
 // @ts-check
-import {bundleSourceKey} from '../core/source-cards.js';
+import {bundleSourceKey,differentSource} from '../core/source-cards.js';
 import {randomBytes} from 'node:crypto';
 import {hostRequirement,createUsageEvent,eventIdForLoader,eventNonceFromBytes,validLoaderReference,UsageError} from '../core/index.js';
 import {signUsageEvent} from './core-link.js';
@@ -102,23 +102,31 @@ export function createInventory({ctx,store,link,inventoryIntervalMs,now=Date.now
       items.push({...(key?{sourceKey:key}:{}),hanaRef:name,version,entryId:`${BUNDLE_ENTRY}${name}`,disabled:bundle.enabled===false});
     }
     items.sort((a,b)=>a.hanaRef.localeCompare(b.hanaRef)||a.version.localeCompare(b.version));
-    const previous=(store.getSnapshot().inventory.last?.items??[]).filter(item=>item.entryId.startsWith(BUNDLE_ENTRY)&&validLoaderReference(item.hanaRef,item.version)),previousKeys=new Set(previous.map(item=>`${item.hanaRef}\0${item.version}`)),currentKeys=new Set(items.map(item=>`${item.hanaRef}\0${item.version}`)),currentNames=new Set(items.map(item=>item.hanaRef));
-    const changes=[];
-    for(const item of items)if(!previousKeys.has(`${item.hanaRef}\0${item.version}`))changes.push({action:/** @type {const} */('install'),hanaRef:item.hanaRef,version:item.version});
-    for(const item of previous)if(!bundled.has(item.hanaRef)&&!currentNames.has(item.hanaRef)&&!currentKeys.has(`${item.hanaRef}\0${item.version}`))changes.push({action:/** @type {const} */('uninstall'),hanaRef:item.hanaRef,version:item.version});
+    const previous=(store.getSnapshot().inventory.last?.items??[]).filter(item=>item.entryId.startsWith(BUNDLE_ENTRY)&&validLoaderReference(item.hanaRef,item.version)),previousByName=new Map(previous.map(item=>[item.hanaRef,item])),currentByName=new Map(items.map(item=>[item.hanaRef,item]));
+    /** @type {{action:'install'|'uninstall',item:import('../core/index.js').InventoryItem}[]} */const changes=[];
+    for(const item of items){const before=previousByName.get(item.hanaRef);if(before?.version!==item.version||differentSource(before.sourceKey,item.sourceKey))changes.push({action:'install',item});}
+    for(const item of previous){const after=currentByName.get(item.hanaRef);if(!bundled.has(item.hanaRef)&&(!after||differentSource(item.sourceKey,after.sourceKey)))changes.push({action:'uninstall',item});}
     const core=link.get(),inputs=[],byId=new Map();let observedDuplicates=0;
     if(core!==null&&core.getConsent()==='granted'){
       const deviceId=core.getDeviceId(), snapshot=store.getSnapshot();
-      const existingIds=new Set([...snapshot.events.map(event=>event.eventId),...(snapshot.inventory.installIds??[])]);
+      const eventsById=new Map(snapshot.events.map(event=>[event.eventId,event])),installIds=new Set(snapshot.inventory.installIds??[]);
+      /** Already recorded, under its own id or under the id without a source that earlier versions gave it. That older id
+       * is another plugin's only when the record it belongs to names another source.
+       * @param {'install'|'uninstall'} action @param {import('../core/index.js').InventoryItem} item @param {string} eventId */
+      const recorded=(action,item,eventId)=>{
+        if(eventsById.has(eventId)||installIds.has(eventId))return true;
+        const older=eventIdForLoader(deviceId,action,item.hanaRef,item.version),event=eventsById.get(older);
+        return event?!event.sourceKey||event.sourceKey===item.sourceKey:installIds.has(older);
+      };
       // A withheld/core-absent first scan still records inventory.last. On later consent,
       // current installs without a durable event must become reportable exactly once.
       // Count an existing install as an observed duplicate, but never replay the old
       // event into the store: updateInventory must remain free to prune terminal
       // events after the 90-day retention window. A carried-forward (skipped) record was not observed: no event.
-      for(const item of items){if(carried.has(item.hanaRef))continue;const eventId=eventIdForLoader(deviceId,'install',item.hanaRef,item.version),existing=existingIds.has(eventId);if(existing)observedDuplicates++;else if(!changes.some(change=>change.action==='install'&&change.hanaRef===item.hanaRef&&change.version===item.version))changes.push({action:/** @type {const} */('install'),hanaRef:item.hanaRef,version:item.version});}
-      for(const change of changes){const eventId=eventIdForLoader(deviceId,change.action,change.hanaRef,change.version);if(existingIds.has(eventId))continue;const observed=(change.action==='install'?items:previous).find(item=>item.hanaRef===change.hanaRef);
-        const fact=createUsageEvent({...(observed?.sourceKey?{sourceKey:observed.sourceKey}:{}),deviceId,hanaRef:change.hanaRef,action:change.action,occurredAt:scannedAt,eventId,nonce:eventNonceFromBytes(randomBytes(16)),signature:null,source:'loader',sourcePlugin:null,evidenceRef:`${change.hanaRef}@${change.version}`});
-        const event=fact.sourceKey?fact:signUsageEvent(core,fact);inputs.push(event);byId.set(eventId,change);}
+      for(const item of items){if(carried.has(item.hanaRef))continue;const eventId=eventIdForLoader(deviceId,'install',item.hanaRef,item.version,item.sourceKey);if(recorded('install',item,eventId))observedDuplicates++;else if(!changes.some(change=>change.action==='install'&&change.item===item))changes.push({action:'install',item});}
+      for(const {action,item} of changes){const {hanaRef,version,sourceKey}=item,eventId=eventIdForLoader(deviceId,action,hanaRef,version,sourceKey);if(recorded(action,item,eventId))continue;
+        const fact=createUsageEvent({...(sourceKey?{sourceKey}:{}),deviceId,hanaRef,action,occurredAt:scannedAt,eventId,nonce:eventNonceFromBytes(randomBytes(16)),signature:null,source:'loader',sourcePlugin:null,evidenceRef:`${hanaRef}@${version}`});
+        const event=fact.sourceKey?fact:signUsageEvent(core,fact);inputs.push(event);byId.set(eventId,{action,hanaRef,version});}
     }
     // Migration from the loader inventory (rc.26 and earlier): it recorded the whole composed platform. Its never-sent
     // install/uninstall events for packages that are not profile-installed bundles were never user installs; retract them.

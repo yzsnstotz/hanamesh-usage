@@ -188,3 +188,63 @@ test('source upgrade keeps existing ids; new Git facts wait locally and uninstal
  }
  assert.doesNotMatch(JSON.stringify(f.store.getSnapshot()),/private|plugins\/A/);
 });
+
+// A plugin is its repository and folder: two of them may share a package name and version.
+const from=(repo,path='')=>`github:${repo}#${'a'.repeat(40)}${path?'&path:'+path:''}`;
+const shared=source=>({...bundle('shared','1.0.0'),source});
+const facts=f=>f.store.getSnapshot().events.map(event=>[event.action,event.sourceKey]);
+const [A,B]=[from('a/one'),from('b/two')],[KA,KB]=[A,B].map(source=>core.sourceKey(source));
+/** What a client before source-aware ids kept: the id came from the package name and version alone. */
+function recorded(action,sourceKey,state='sent',at='2026-09-18T00:00:00.000Z'){
+ return {...core.createUsageEvent({...(sourceKey?{sourceKey,cardId:'22222222-2222-4222-8222-222222222222'}:{}),deviceId:DEVICE,hanaRef:'shared',action,occurredAt:at,eventId:core.eventIdForLoader(DEVICE,action,'shared','1.0.0'),
+  nonce:Buffer.alloc(16,action.length).toString('base64url'),signature:Buffer.alloc(64).toString('base64url'),source:'loader',sourcePlugin:null,evidenceRef:'shared@1.0.0'}),upload:{state,code:null,attempts:state==='pending'?0:1,sentAt:state==='pending'?null:at}};
+}
+function upgraded(t,events,{sourceKey,installIds}={},options={}){
+ const global=new Global();global.snapshot.events=events;
+ global.snapshot.inventory={last:{scannedAt:'2026-09-18T00:00:00.000Z',items:[{...(sourceKey?{sourceKey}:{}),hanaRef:'shared',version:'1.0.0',entryId:'bundle:shared',disabled:false}]},...(installIds?{installIds}:{})};
+ const f=harness({global,...options});t.after(()=>f.inventory.close());return f;
+}
+test('same name and version from another repository or folder: each install and uninstall is its own fact',async t=>{
+ const f=harness({bundles:[shared(A)]});t.after(()=>f.inventory.close());
+ const other=from('a/one','packages/two'),expected=[];
+ for(const source of [A,B,other]){
+  f.setBundles([shared(source)]);await f.inventory.scan();assert.deepEqual((await f.inventory.scan()).events,[]);
+  f.setBundles([]);await f.inventory.scan();
+  expected.push(['install',core.sourceKey(source)],['uninstall',core.sourceKey(source)]);
+ }
+ assert.deepEqual(facts(f),expected);
+ f.setBundles([shared(A)]);assert.deepEqual((await f.inventory.scan()).events,[],'the same plugin again is the same install');
+});
+test('one plugin replacing another between two scans records both sides; an unreadable source records neither',async t=>{
+ const f=harness({bundles:[shared(A)]});t.after(()=>f.inventory.close());await f.inventory.scan();
+ f.setBundles([shared('file:/somewhere')]);assert.deepEqual((await f.inventory.scan()).events.filter(event=>event.action==='uninstall'),[]);
+ f.setBundles([shared(A)]);assert.deepEqual((await f.inventory.scan()).events,[]);
+ f.setBundles([shared(B)]);await f.inventory.scan();
+ assert.deepEqual(facts(f).filter(([,key])=>[KA,KB].includes(key)),[['install',KA],['install',KB],['uninstall',KA]]);
+});
+test('upgrade: an install already recorded under the old id is not recorded again, whatever is known of its source',async t=>{
+ const old=core.eventIdForLoader(DEVICE,'install','shared','1.0.0');
+ for(const [name,events,extra] of [['known source',[recorded('install',KA)],{sourceKey:KA}],['no source kept',[recorded('install')],{}],['only the id is left',[],{installIds:[old]}]]){
+  const f=upgraded(t,events,extra,{bundles:[shared(A)]});
+  assert.deepEqual((await f.inventory.scan()).events,[],name);assert.deepEqual((await f.inventory.scan()).events,[],name);
+ }
+});
+test('upgrade: records waiting to be sent keep their id, nonce and signature',async t=>{
+ const waiting=recorded('install',KA,'pending');const f=upgraded(t,[waiting],{sourceKey:KA},{bundles:[shared(A)]});
+ assert.deepEqual((await f.inventory.scan()).events,[]);assert.deepEqual(f.store.getSnapshot().events,[waiting]);
+});
+test('upgrade: the other same-name plugin that the old id hid is recorded, also after the first record ages out',async t=>{
+ let at=Date.parse('2026-09-19T00:00:00.000Z');const old=core.eventIdForLoader(DEVICE,'install','shared','1.0.0');
+ const f=upgraded(t,[recorded('install',KA),recorded('uninstall',KA)],{sourceKey:KB,installIds:[old]},{bundles:[shared(B)],now:()=>at});
+ await f.inventory.scan();assert.deepEqual(facts(f).slice(2),[['install',KB]]);
+ f.setBundles([]);await f.inventory.scan();assert.deepEqual(facts(f).slice(3),[['uninstall',KB]]);
+ const g=upgraded(t,[recorded('install',KA)],{sourceKey:KA,installIds:[old]},{bundles:[shared(A)],now:()=>at});
+ await g.inventory.scan();at+=200*86400000;await g.inventory.scan();assert.deepEqual(facts(g),[],'aged out');
+ assert.deepEqual((await g.inventory.scan()).events,[],'still known');
+ g.setBundles([shared(B)]);await g.inventory.scan();assert.deepEqual(facts(g).filter(([action])=>action==='install'),[['install',KB]]);
+});
+test('installs without a repository keep the old id',()=>{
+ const id=key=>core.eventIdForLoader(DEVICE,'install','shared','1.0.0',key),old=id();
+ for(const source of ['shared@1.0.0','shared','file:/x','https://example.test/x.tgz'])assert.equal(id(core.sourceKey(source)),old,source);
+ assert.equal(id(core.sourceKey('github:A/One#main')),id(KA));assert.notEqual(id(KA),old);assert.notEqual(id(KA),id(KB));
+});

@@ -7,6 +7,12 @@ const gitKey=(repo:string,path:string)=>digest('git',repo.toLowerCase(),path.toL
 const validPath=(path:string)=>path.split('/').every(segment=>segment!=='.'&&segment!=='..'&&/^[\w@+.-]+$/.test(segment));
 const unsupported=digest('unsupported');
 
+/** The key of a repository and folder, or undefined for npm, local and unrecognised sources. */
+export const repositoryKey=(key:string|undefined,name:string):string|undefined=>key===unsupported||key===digest('npm',name)?undefined:key;
+/** Two recognised sources that differ are two plugins; an unrecognised one proves nothing. */
+export const differentSource=(left:string|undefined,right:string|undefined):boolean=>
+ left!==undefined&&right!==undefined&&left!==unsupported&&right!==unsupported&&left!==right;
+
 /** Only hosts without a source field use legacy name-only attribution. */
 export function sourceKey(source:unknown):string|undefined{
  if(source===undefined)return undefined;

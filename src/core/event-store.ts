@@ -2,6 +2,7 @@ import { UsageError } from './privacy.js';
 import { canonicalJSON } from './canonical.js';
 import { safeMetadata } from './privacy.js';
 import { validateEvent, validateStoredEvent, hasLegacyNonce, type UsageEvent, type UploadState } from './events.js';
+import { eventIdForLoader } from './identity.js';
 import { DEFAULT_EVENT_RETENTION_DAYS, DEFAULT_QUERY_LIMIT, DAY_MS, validateRetentionDays, validateQueryLimit } from './policy.js';
 
 export interface WithdrawalState {
@@ -162,7 +163,13 @@ export class EventStore {
         const retract=event.source==='loader'&&event.upload.state==='pending'&&event.upload.attempts===0&&event.upload.code===null&&drop.has(event.hanaRef)&&!bundled.has(event.hanaRef);
         if(retract){dropped++;return false;}
         // Keep the installation identity after its detailed record ages out.
-        if(event.source==='loader'&&event.action==='install')installIds.add(event.eventId);
+        if(event.source==='loader'&&event.action==='install'){
+          // An id without its source would later hide another plugin of the same name; name the source while it is known.
+          const version=event.evidenceRef?.slice(event.hanaRef.length+1);
+          const id=event.sourceKey&&version?eventIdForLoader(event.deviceId,'install',event.hanaRef,version,event.sourceKey):event.eventId;
+          if(id!==event.eventId)installIds.delete(event.eventId);
+          installIds.add(id);
+        }
         return !(terminal.has(event.upload.state)&&event.upload.sentAt!==null&&Date.parse(event.upload.sentAt)<cutoff);
       }).map(event=>{
         if(event.upload.state==='sent'||event.upload.state==='duplicate'||isUnconfirmed(event))return event;

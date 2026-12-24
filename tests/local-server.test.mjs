@@ -31,7 +31,7 @@ async function registeredDevice(){
   const registered=await post('/v1/identity/devices',{publicKey,nonce:challenge.body.nonce,signature,label:{hostname:'usage-test',os:'test',shell:'dsh'}});
   assert.equal(registered.status,201,JSON.stringify(registered.body));
   assert.equal(registered.body.deviceId,fake.service.getDeviceId());
-  return fake;
+  return {...fake,service:{...fake.service,getSession:()=>({...fake.service.getSession(),registration:'registered'})}};
 }
 async function signedGet(service,path){
   const headers=await service.signRequest({method:'GET',path,body:null});
