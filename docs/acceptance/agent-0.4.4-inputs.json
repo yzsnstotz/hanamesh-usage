@@ -2,7 +2,7 @@
   "pluginVersion": "0.4.4",
   "usage": {
     "version": "0.5.7",
-    "sourceSha256": "5d50f64e1d085a7a7592533efa70cc42db518dd1e08009e948e29e7c178b7ebc"
+    "sourceSha256": "c60109b323c3bd2305d75a157668e7cc23e81e6cb48123b318edf5f31792be97"
   },
   "core": {
     "name": "@hanamesh/core",
