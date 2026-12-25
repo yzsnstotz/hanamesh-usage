@@ -1,7 +1,7 @@
 import {mkdir,readFile,readdir,open,rm,rename} from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {matchesCatalog,matchesCatalogIdentity} from './catalog.mjs';
+import {codexSource,matchesCatalog,matchesCatalogIdentity} from './catalog.mjs';
 import {agentLock} from './sender-lock.mjs';
 
 export async function readJSON(path,fallback) {
@@ -41,6 +41,10 @@ export class AgentStore {
       if(typeof row.githubOwnerKey!=='string'||!/^[a-f0-9]{64}$/.test(row.githubOwnerKey))throw Error('AGENT_FACT_INVALID');
       value.githubOwnerKey=row.githubOwnerKey;
     }
+    for(const [name,key] of Object.entries(codexSource(row.channel,row))){
+      if(typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key))throw Error('AGENT_FACT_INVALID');
+      value[name]=key;
+    }
     if(row.remote){
       const v=row.remote;if(typeof v.remotePluginId!=='string'||!v.remotePluginId||typeof v.name!=='string'||!v.name)throw Error('AGENT_FACT_INVALID');
       value.remote={remotePluginId:v.remotePluginId,name:v.name};
@@ -57,6 +61,8 @@ export class AgentStore {
       if(existing.channel!==identity.channel
         || (existing.remote ? existing.remote.remotePluginId!==value.remote?.remotePluginId : existing.pluginId!==value.pluginId)
         || existing.claudeSourceKey!==value.claudeSourceKey
+        // A market being refreshed can hide the source for a moment; only two different sources are two calls.
+        || (existing.codexRepoKey&&value.codexRepoKey&&(existing.codexRepoKey!==value.codexRepoKey||existing.codexSourceKey!==value.codexSourceKey))
         || (existing.githubOwnerKey&&value.githubOwnerKey&&existing.githubOwnerKey!==value.githubOwnerKey)
         || existing.feature!==value.feature) return 'duplicate';
       const next=transcript && existing.disposition!=='ambiguous' && !existing.transcript

@@ -2,6 +2,7 @@ import {mkdir, readdir, realpath, rm, stat} from 'node:fs/promises';
 import {isAbsolute, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {computeKey} from '../core/compute.js';
+import {codexSource} from './catalog.mjs';
 import {hostContext} from './runtime.mjs';
 import {installedPlugins} from './inventory.mjs';
 import {atomicJSON, readJSON} from './store.mjs';
@@ -189,7 +190,7 @@ async function collectSession(r, session, next, agreedAt, inventories) {
       && row.feature === feature && (plugin.remote ? row.remote?.remotePluginId === plugin.remote.remotePluginId : row.pluginId === plugin.pluginId));
     if (same) continue; // The tool hook already confirmed this turn's use.
     const factId = skillFactId(channel, turnKey, owner ?? plugin.remote?.remotePluginId ?? plugin.pluginId, feature);
-    const row = {factId, channel, occurredAt, disposition:'attributed', pluginId:plugin.pluginId, feature, success:true, ...(channel==='claude'&&plugin.claudeSourceKey?{claudeSourceKey:plugin.claudeSourceKey}:{}), ...(plugin.remote ? {remote:plugin.remote} : {})};
+    const row = {factId, channel, occurredAt, disposition:'attributed', pluginId:plugin.pluginId, feature, success:true, ...(channel==='claude'&&plugin.claudeSourceKey?{claudeSourceKey:plugin.claudeSourceKey}:{}), ...codexSource(channel,plugin), ...(plugin.remote ? {remote:plugin.remote} : {})};
     await r.store.observe({factId, channel, occurredAt}, row, true, {transcript:{...locator, turnKey, ...(channel === 'claude' ? {stoppedAt:occurredAt} : {})}});
   }
 }

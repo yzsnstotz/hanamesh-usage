@@ -10,7 +10,10 @@ export function matchesCatalogIdentity(row,item) {
     !!row.claudeSourceKey&&row.claudeSourceKey===claudeKey(item.githubRepo,item.repoSubdirectory);
   if(row.remote)return item.remotePluginId===row.remote.remotePluginId;
   if(item.remotePluginId!==undefined||item.pluginId!==row.pluginId)return false;
-  // Older records and manifests without a recognizable repository retain name-based matching.
+  // The catalog names a Codex folder only once Registry sends it; until then the repository alone decides.
+  if(row.channel==='codex'&&row.codexRepoKey)return item.repoSubdirectory===undefined?
+    row.codexRepoKey===claudeKey(item.githubRepo,null):!!row.codexSourceKey&&row.codexSourceKey===claudeKey(item.githubRepo,item.repoSubdirectory);
+  // Older records and installations without a recognizable repository retain name-based matching.
   return row.channel!=='antigravity'||!row.githubOwnerKey||
     (typeof item.githubRepo==='string'&&githubOwnerKey(item.githubRepo.split('/')[0])===row.githubOwnerKey);
 }
@@ -48,3 +51,6 @@ export function claudeKey(repo,path){
  if(path!==null&&(typeof path!=='string'||path.split('/').some(p=>p===''||p==='.'||p==='..'||/[\\\p{Cc}]/u.test(p))))return;
  return createHash('sha256').update(JSON.stringify([repo.toLowerCase(),path])).digest('hex');
 }
+
+/** The repository and repository-folder digests a Codex installation gives to its calls. */
+export const codexSource=(channel,value)=>channel!=='codex'?{}:Object.fromEntries(['codexRepoKey','codexSourceKey'].filter(key=>value[key]!==undefined).map(key=>[key,value[key]]));

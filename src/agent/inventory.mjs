@@ -1,5 +1,6 @@
 import {readFile,readdir,lstat} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
+import {createHash} from 'node:crypto';
 import {readJSON} from './store.mjs';
 import {remotePlugins} from './codex-remote.mjs';
 import {claudeKey,githubOwnerKey} from './catalog.mjs';
@@ -60,6 +61,7 @@ export async function installedPlugins(channel,hostHome,options={}) {
     }
   } else if(channel==='codex') {
     let config;try{config=await readFile(join(hostHome,'config.toml'),'utf8');}catch(error){if(error.code==='ENOENT')config='';else throw error;}
+    const sources=await codexSources(hostHome,config);
     let table=null;
     for(const raw of config.split('\n')) {
       const header=/^\[plugins\."([^"\\]+)"\]\s*(?:#.*)?$/.exec(raw.trim());
@@ -70,7 +72,7 @@ export async function installedPlugins(channel,hostHome,options={}) {
       const root=join(hostHome,'plugins/cache',market,name);
       let versions;try{versions=await readdir(root,{withFileTypes:true});}catch(error){if(error.code==='ENOENT')throw new Error('AGENT_INSTALLATION_UNREADABLE');throw error;}
       // Config does not identify an active cache revision; several revisions remain ambiguous rather than choosing latest.
-      for(const version of versions.filter(item=>item.isDirectory()))result.push(await describe(table,join(root,version.name)));
+      for(const version of versions.filter(item=>item.isDirectory()))result.push({...await describe(table,join(root,version.name)),...await sources(market,name)});
     }
     const remote=await remotePlugins(hostHome,options.remote);result.push(...remote.plugins);
     options.diagnostics?.push(...remote.diagnostics);
@@ -128,4 +130,53 @@ async function claudeSources(home,market){
   }
   return result;
  }catch{return new Map();}
+}
+
+// The manifest places Codex reads, in its order (codex-rs/core-plugins/src/marketplace.rs, rust-v0.178.0).
+const codexManifests=['.agents/plugins/marketplace.json','.agents/plugins/api_marketplace.json','.claude-plugin/marketplace.json','.cursor-plugin/marketplace.json'];
+// Codex reserves these names, refuses them from any other source and keeps its own copy of openai/plugins here.
+const codexOwn=new Map([['openai-curated',codexManifests[0]],['openai-api-curated',codexManifests[1]]]);
+/** The marketplace tables `codex plugin marketplace add` writes: `source_type` and `source`, both strings. */
+function codexMarkets(config){
+ const markets=new Map();let table=null;
+ for(const raw of config.split('\n')){
+  const line=raw.trim(),header=/^\[marketplaces\.(?:"([^"\\]+)"|'([^']+)'|([\w-]+))\]\s*(?:#.*)?$/.exec(line);
+  if(header){table={};markets.set(header[1]??header[2]??header[3],table);continue;}
+  if(line.startsWith('[')){table=null;continue;}
+  const value=table&&/^(source_type|source)\s*=\s*(?:'([^']*)'|("(?:[^"\\]|\\.)*"))\s*(?:#.*)?$/.exec(line);
+  if(value)try{table[value[1]]=value[2]??JSON.parse(value[3]);}catch{}
+ }
+ return markets;
+}
+/** A Git address as digests. Another host is a known different source; a local or unclear address is no source at all. */
+function codexKeys(url,path){
+ if(typeof url!=='string')return {};
+ const address=url.trim(),repo=/^[\w-][\w.-]*\/[\w.-]+$/.test(address)?address.replace(/\.git$/i,''):githubRepo(address.replace(/^ssh:\/\/git@github\.com\//i,'https://github.com/').replace(/^https?:\/\/(?:[^@/]*@)?/i,'https://'));
+ if(repo){const codexRepoKey=claudeKey(repo,null),codexSourceKey=claudeKey(repo,path);return codexRepoKey&&codexSourceKey?{codexRepoKey,codexSourceKey}:{};}
+ const host=/^(?:(?:https?|ssh):\/\/(?:[^@/]*@)?|git@)([^:/]+)[:/]/i.exec(address)?.[1].toLowerCase();
+ return host&&!/(?:^|\.)github\.com$/.test(host)?{codexRepoKey:createHash('sha256').update(JSON.stringify([address])).digest('hex')}:{};
+}
+async function codexSources(home,config){
+ const markets=codexMarkets(config),manifests=new Map();
+ const read=async market=>{
+  const own=codexOwn.get(market),meta=markets.get(market),local=meta?.source_type==='local';
+  if(!own&&!meta)return;
+  const root=own?join(home,'.tmp/plugins'):local?meta.source:join(home,'.tmp/marketplaces',market);
+  if(typeof root!=='string'||!root)return;
+  for(const file of own?[own]:codexManifests){
+   const manifest=await readJSON(join(root,file),null);
+   if(manifest!==null)return manifest.name===market&&Array.isArray(manifest.plugins)?{plugins:manifest.plugins,url:own?'https://github.com/openai/plugins':local?undefined:meta.source}:undefined;
+  }
+ };
+ return async(market,name)=>{
+  try{
+   if(!manifests.has(market))manifests.set(market,await read(market).catch(()=>undefined));
+   const manifest=manifests.get(market),entries=manifest?.plugins.filter(entry=>entry?.name===name);
+   if(entries?.length!==1)return {};
+   const source=entries[0].source,own=typeof source==='string'?source:source?.source==='local'?source.path:undefined;
+   if(own!==undefined)return typeof own==='string'&&/^\.(?:\/|$)/.test(own)?codexKeys(manifest.url,own==='.'?null:folder(own)):{};
+   if(source?.source==='url'||source?.source==='git-subdir'&&source.path)return codexKeys(source.url,folder(source.path));
+  }catch{}
+  return {};
+ };
 }

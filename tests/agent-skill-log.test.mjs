@@ -89,6 +89,20 @@ test('Codex counts a skill the user named; naming it and reading it in parts sta
     call(9,'c3'),command(1,10,'c3',f.beta),output(11,'c3'),answer(12),end(1,13)]);
   await f.upload();assert.deepEqual(f.uses().sort(),['h-alpha skill:fruit','h-beta skill:veg']);
 });
+test('a Codex skill found in the journal is credited by its marketplace repository, not by the shared name',async t=>{
+  for(const [repo,expected] of [['o/alpha',['h-alpha skill:fruit']],['x/other',[]]]){
+    const f=await fixture(t),market=join(f.host,'.tmp/marketplaces/m/.agents/plugins');
+    await f.start();
+    await mkdir(market,{recursive:true});
+    await writeFile(join(market,'marketplace.json'),JSON.stringify({name:'m',plugins:[{name:'alpha',source:{source:'local',path:'./alpha'}}]}));
+    await appendFile(join(f.host,'config.toml'),`[marketplaces.m]\nsource_type = "git"\nsource = "https://github.com/${repo}.git"\n`);
+    await f.write([meta,...open(1,1),command(1,2,'c1',f.alpha),call(2,'c1'),output(3,'c1'),tokens(4,12),answer(5),end(1,6)]);
+    await f.upload();
+    assert.deepEqual(f.uses(),expected,repo);
+    assert.equal((await f.r.store.rows())[0].codexRepoKey,claudeKey(repo,null),repo);
+  }
+});
+
 test('a journal still being written counts only after the turn finishes',async t=>{
   const f=await fixture(t),rows=read(1,1,f.alpha);await f.start();await f.write([meta,...rows.slice(0,-1)]);
   await f.upload();assert.deepEqual(f.uses(),[]);

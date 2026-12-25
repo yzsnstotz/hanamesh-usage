@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {codexSource} from './catalog.mjs';
 /** The file a file-reading tool call opens. agy 1.5.30 reads a skill's SKILL.md with read_file {Path} (AGT1 real-machine
  * hook log 12-13); view_file {AbsolutePath} is the other file-reading tool in the agy tool schema. */
 export const antigravityReadPath = (name, input) => {
@@ -44,6 +45,7 @@ export function projectHook(payload,channel,installed,now=Date.now()) {
   const add = (plugin,feature) => {
     if(token(feature)) candidates.push({pluginId:plugin.pluginId,feature,...(plugin.remote?{remote:plugin.remote}:{}),
       ...(channel==='claude'&&plugin.claudeSourceKey?{claudeSourceKey:plugin.claudeSourceKey}:{}),
+      ...codexSource(channel,plugin),
       ...(channel==='antigravity'&&plugin.githubOwnerKey?{githubOwnerKey:plugin.githubOwnerKey}:{})});
   };
   const matchMcp = tool => {
@@ -75,7 +77,7 @@ export function projectHook(payload,channel,installed,now=Date.now()) {
       if(canonicalSkillPath(read) === canonicalSkillPath(`${plugin.root}/skills/${skill}/SKILL.md`)) add(plugin,`skill:${skill}`);
     }
   }
-  const unique = [...new Map(candidates.map(row=>[JSON.stringify([row.remote?.remotePluginId??row.pluginId,row.githubOwnerKey,row.claudeSourceKey,row.feature]),row])).values()];
+  const unique = [...new Map(candidates.map(row=>[JSON.stringify([row.remote?.remotePluginId??row.pluginId,row.githubOwnerKey,row.claudeSourceKey,row.codexRepoKey,row.codexSourceKey,row.feature]),row])).values()];
   if(unique.length === 0) return null;
   // More than one installed owner or more than one feature is deliberately not scored.
   const identity=hookCallIdentity(payload,channel,now);if(!identity)return null;
