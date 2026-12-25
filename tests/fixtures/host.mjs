@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 const {mountUsage}=await import(pathToFileURL(resolve(root,'lib/host/mount.js')).href);
 /** Strictly a FIXTURE of the documented calls, not Cordis/Registry/DSH itself. */
-export async function fixtureHost({live=true,participated=true,persisted=true,bound=true,snapshot,eventSnapshot,allowExport=false,inheritedEventCount=0,throwRead=false,consent='withheld',deviceId='If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk',coreStatus='present',loaderEntries=[],packageOf,pluginInventory,pluginManager={listBundles:async()=>[]},publicKey,eventRetentionDays=90,queryLimit=100,errorDomain=null,serverOrigin}={}) {
+export async function fixtureHost({beforeMount,waitForRecovery=true,live=true,participated=true,persisted=true,bound=true,snapshot,eventSnapshot,allowExport=false,inheritedEventCount=0,throwRead=false,consent='withheld',deviceId='If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk',coreStatus='present',loaderEntries=[],packageOf,pluginInventory,pluginManager={listBundles:async()=>[]},publicKey,eventRetentionDays=90,queryLimit=100,errorDomain=null,serverOrigin}={}) {
   const observing=new Set();
   const input=session({inheritedEventCount}), log=[], handlers=new Map(), g=new MemoryGlobal(snapshot),eg=new MemoryGlobal(eventSnapshot??{schemaVersion:1,events:[],withdrawal:null,inventory:{last:null}});
   const originalSet=g.set.bind(g);g.set=async next=>{log.push('summary.set');await originalSet(next);};
@@ -51,7 +51,9 @@ export async function fixtureHost({live=true,participated=true,persisted=true,bo
   let status=coreStatus,linked=status==='present'?service:null;
   const linkListeners=new Set();
   const coreLink={status:()=>status,get:()=>linked,onChange:listener=>{linkListeners.add(listener);return()=>linkListeners.delete(listener);},close:()=>linkListeners.clear()};
+  beforeMount?.(ctx,g);
   const mounted=mountUsage(ctx,domain,eventDomain,{maxRecords:5000,maxPending:128,allowExport,maxEvents:5000,uploadIntervalMs:60000,uploadBatchSize:200,inventoryIntervalMs:300000,eventRetentionDays,queryLimit},coreLink,undefined,errorDomain);
   await mounted.ready;
+  if(waitForRecovery)await mounted.recovered;
   return {...mounted,log,g,eg,input,s,ctx,handlers,setConsent:value=>provider.setConsent(value),attachCore(){status='present';linked=service;for(const listener of linkListeners)listener(status,linked);},get domainCloses(){return closes;},get handleCloses(){return handleCloses;}};
 }
