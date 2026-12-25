@@ -148,13 +148,16 @@ function codexMarkets(config){
  }
  return markets;
 }
-/** A Git address as digests. Another host is a known different source; a local or unclear address is no source at all. */
+/** A Git address as digests. A remote address that names no GitHub repository is a known different source; only an
+ * address on this computer is no source at all. The host is never taken from behind `?`, `#` or a backslash. */
 function codexKeys(url,path){
  if(typeof url!=='string')return {};
- const address=url.trim(),repo=/^[\w-][\w.-]*\/[\w.-]+$/.test(address)?address.replace(/\.git$/i,''):githubRepo(address.replace(/^ssh:\/\/git@github\.com\//i,'https://github.com/').replace(/^https?:\/\/(?:[^@/]*@)?/i,'https://'));
- if(repo){const codexRepoKey=claudeKey(repo,null),codexSourceKey=claudeKey(repo,path);return codexRepoKey&&codexSourceKey?{codexRepoKey,codexSourceKey}:{};}
- const host=/^(?:(?:https?|ssh):\/\/(?:[^@/]*@)?|git@)([^:/]+)[:/]/i.exec(address)?.[1].toLowerCase();
- return host&&!/(?:^|\.)github\.com$/.test(host)?{codexRepoKey:createHash('sha256').update(JSON.stringify([address])).digest('hex')}:{};
+ const address=url.trim(),short=/^([\w-][\w.-]*\/[\w.-]+?)(?:\.git)?$/.exec(address);
+ const remote=/^(?:https?|ssh|git):\/\/(?:[^@/?#\\]*@)?([^@:/?#\\]+)(?::\d+)?\/(.*)$/i.exec(address)??/^[\w.-]+@([^@:/?#\\]+):\/?(.*)$/.exec(address);
+ const repo=short?.[1]??(remote&&/^(?:www\.|ssh\.)?github\.com$/i.test(remote[1])?/^([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(remote[2])?.[1]:undefined);
+ const codexRepoKey=claudeKey(repo,null);
+ if(codexRepoKey){const codexSourceKey=claudeKey(repo,path);return codexSourceKey?{codexRepoKey,codexSourceKey}:{};}
+ return /^(?!file:)[a-z][a-z\d+.-]*:\/\/|^[^@/\\]+@[^:/\\]+:/i.test(address)?{codexRepoKey:createHash('sha256').update(JSON.stringify([address])).digest('hex')}:{};
 }
 async function codexSources(home,config){
  const markets=codexMarkets(config),manifests=new Map();

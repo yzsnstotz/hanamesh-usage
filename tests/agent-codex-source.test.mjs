@@ -50,6 +50,28 @@ test('a use from an unlisted repository never reaches the one listed card of tha
   assert.deepEqual(await credited(store,card('a/tools')),[]);
 });
 
+test('less common GitHub addresses name their own repository',async t=>{
+  for(const address of ['ssh://git@github.com:22/OWNER/tools.git','ssh://git@ssh.github.com:443/OWNER/tools.git','git@ssh.github.com:OWNER/tools.git',
+    'https://github.com:443/OWNER/tools','http://github.com/OWNER/tools/','git://github.com/OWNER/tools','https://www.github.com/OWNER/tools','https://user:pw@github.com:443/OWNER/tools.git']) {
+    const {install}=await codexHome(t);
+    for(const owner of ['a','evil']) for(const source of [{source:'local',path:local},{source:'url',url:address.replace('OWNER',owner)}]) {
+      const plugin=await install({config:git(address.replace('OWNER',owner)),source});
+      assert.equal(plugin.codexRepoKey,claudeKey(owner+'/tools',null),address+' '+owner+' '+source.source);
+    }
+  }
+});
+
+test('an address that names no GitHub repository is another source, never the listed card of that name',async t=>{
+  for(const address of ['https://evil.io#@github.com/a/tools','https://evil.io?@github.com/a/tools','https://evil.io\\\\@github.com/a/tools','https://evil.io/@github.com/a/tools',
+    'ssh://git@evil.io#@github.com/a/tools','https://github.com@evil.io/a/tools','https://github.com.evil.io/a/tools','https://evilgithub.com/a/tools','git@evil.io:a/tools.git',
+    'https://github.com/a','https://github.com/a/tools/tree/main','https://github.com/a/tools#x','https://github.com/../a/tools']) {
+    const {install,call,store}=await codexHome(t),plugin=await install({config:git(address)});
+    assert.match(plugin.codexRepoKey??'',/^[a-f0-9]{64}$/,address);
+    await store.record(call(plugin),true);
+    assert.deepEqual(await credited(store,card('a/tools')),[],address);
+  }
+});
+
 test('the source is fixed when the call happens; replacing the marketplace changes later calls only',async t=>{
   const {install,call,store}=await codexHome(t);
   await store.record(call(await install()),true);
@@ -103,15 +125,15 @@ test('an unreadable source and older records keep the name rule',async t=>{
     folder:{config:folder,root:'mine'},npm:{source:{source:'npm',package:'tool'}},outside:{source:{source:'local',path:'../tool'}},
     damaged:{manifest:'{'},renamed:{manifest:JSON.stringify({name:'other',plugins:[{name:'tool',source:local}]})},
     twice:{manifest:JSON.stringify({name:'site',plugins:[{name:'tool',source:local},{name:'tool',source:'./b'}]})},unconfigured:{config:''},
-    // A repository inside a local folder and an unrecognized GitHub address say nothing certain.
-    nested:{source:{source:'url',url:'./vendor/tool'}},odd:{config:git('https://github.com/a')},
+    // A repository on this computer says nothing certain.
+    nested:{source:{source:'url',url:'./vendor/tool'}},disk:{source:{source:'url',url:'C:/work/tool'}},file:{source:{source:'url',url:'file:///work/a/tools'}},
   })) {
     const plugin=await install(options);
     assert.deepEqual([plugin.codexRepoKey,plugin.codexSourceKey],[undefined,undefined],label);
     const row=call(plugin,label);assert.equal(Object.hasOwn(row,'codexRepoKey'),false,label);
     await store.record(row,true);
   }
-  assert.equal((await credited(store,card('a/tools'))).length,9);
+  assert.equal((await credited(store,card('a/tools'))).length,10);
 });
 
 test('a result keeps the source of its call, and a source that disappears in between loses nothing',async t=>{
