@@ -128,7 +128,12 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, observers
     };
     /** @type {Promise<void> | undefined} */
     let flush;
+    /** @type {UsageError | undefined} */
+    let full;
     for (const end of events) {
+      // A previous turn can already exceed the local limit. Still verify
+      // the attributed terminal before writing its independent event pair.
+      if (full && attribution?.seq !== end.seq) continue;
       if (end.type !== 'turn/end' || !session.isOwnSeq(end.seq)) continue;
       const record = projectTerminal(input, end);
       await commitAfterSource(async () => {
@@ -137,9 +142,16 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, observers
         });
         await flush;
         await verifyTerminal(session.id, end);
-      }, async () => await store.put(record));
+      }, async () => {
+        try { await store.put(record); }
+        catch (error) {
+          if (!(error instanceof UsageError && error.code === 'CAPACITY_REACHED')) throw error;
+          full = error;
+        }
+      });
       if (attribution?.seq === end.seq) await recordCompute(input,end,record,attribution);
     }
+    if (full) throw full; // retain the local recovery failure and capacity diagnostic
   }
   /** @param {import('@deepseek-ai/dsh-session').Session} session @param {Attribution} [attribution] */
   function schedule(session,attribution) {
