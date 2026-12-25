@@ -5,6 +5,7 @@ const root=fileURLToPath(new URL('../',import.meta.url));process.chdir(root);con
 // Retired U06 executor->usage derivation: Session D removed chat-turn usage by owner decision.
 // Keep X03 on the current local-summary path; no retired mutation is counted as passed.
 const cases=[
+ {name:'startup-rewrite-per-session',file:'lib/host/recovery.js',from:'if (processed === 64 || processed === halfway) await publish();',to:'await publish();',test:'tests/startup-recovery.test.mjs',pattern:'startup recovery bounds'},
  {name:'UPGRADE-reject-old-stored-nonce',file:'lib/core/event-store.js',from:'validateStoredEvent(event);',to:'validateEvent(event);',test:'tests/legacy-nonce-upgrade.test.mjs',pattern:'historical sent'},
  {name:'UPGRADE-admit-old-nonce-to-wire',file:'lib/core/events.js',from:'export function wireEvent(input) {\n    validateEvent(input);',to:'export function wireEvent(input) {\n    validateStoredEvent(input);',test:'tests/legacy-nonce-upgrade.test.mjs',pattern:'legacy read compatibility'},
  {name:'UPGRADE-publish-before-migration-durable',requiresPeers:true,file:'lib/host/index.js',from:'await eventDomain.global.set(compatible);',to:'void eventDomain.global.set(compatible);',test:'tests/legacy-nonce-upgrade.test.mjs',pattern:'production apply waits'},

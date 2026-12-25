@@ -12,6 +12,7 @@ import { commandPackage } from './command-source.js';
 import { mountCommandFacts } from './command-facts.js';
 import { createPageFacts } from './page-facts.js';
 import { ownedByProfileBundle } from './page-source.js';
+import { recoverSessions } from './recovery.js';
 import { HOST_VERSIONS } from './pins.js';
 import { projectUsagePanel } from './panel.js';
 import { readContributions } from './contributions.js';
@@ -34,6 +35,7 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
   const failures = {};
   let closing = false;
   let recoveryComplete = false;
+  let liveFailures = 0;
   let jobs = Promise.resolve();
   let accepted=0,collectionFailed=false;
   /** Observations deliberately not recorded because no bundle the person installed owns them (platform commands/pages). */
@@ -129,43 +131,21 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
       if (attribution?.seq === end.seq) await recordCompute(input,end,record,attribution);
     }
   }
-  /** @param {import('@deepseek-ai/dsh-session').SessionId} id */
-  async function observeCold(id) {
-    const live = ctx.sessions.get(id);
-    if (live) return await observeLive(live);
-    const handle = await ctx.sessionPersistence.open(id, 'read');
-    try {
-      const { events } = await handle.read();
-      /** @type {import('../core/index.js').SessionObservation} */
-      const input = { sessionId: id, events, inheritedEventCount: handle.inheritedEventCount,
-        ...(handle.header.parentSession ? { parentSession: handle.header.parentSession } : {}),
-        sampleKind: 'runtime_observation', hostVersions: HOST_VERSIONS };
-      for (const end of events) {
-        if (end.type !== 'turn/end' || end.seq < handle.inheritedEventCount) continue;
-        const record = projectTerminal(input, end);
-        await commitAfterSource(async () => {
-          // flush() is the published persistence barrier; read() alone is not one.
-          await ctx.sessionPersistence.flush();
-          await verifyTerminal(id, end);
-        }, async () => await store.put(record));
-      }
-    } finally { await handle.close(); }
-  }
   /** @param {import('@deepseek-ai/dsh-session').Session} session @param {Attribution} [attribution] */
   function schedule(session,attribution) {
     if (closing) return;
     const existing = pending.get(session.id);
-    if (!existing&&pending.size >= config.maxPending) { note(new UsageError('QUEUE_FULL')); recoveryComplete = false; return; }
+    if (!existing&&pending.size >= config.maxPending) { note(new UsageError('QUEUE_FULL')); liveFailures++; recoveryComplete = false; return; }
     // Every accepted notification has an immutable queue edge and original
     // session-sequence boundary. Later notifications cannot extend its work.
     let through;
-    try{through=session.snapshotEvents().reduce((last,event)=>Math.max(last,event.seq),-1);}catch(error){note(error);recoveryComplete=false;return;}
+    try{through=session.snapshotEvents().reduce((last,event)=>Math.max(last,event.seq),-1);}catch(error){note(error);liveFailures++;recoveryComplete=false;return;}
     const item = existing??{jobs:0};item.jobs++;
     pending.set(session.id, item);
     accepted++;
     jobs = jobs.then(async () => {
       if(!closing)await observeLive(session,through,attribution);
-    }).catch(error => { note(error); recoveryComplete = false; }).finally(() => { item.jobs--;if(item.jobs===0)pending.delete(session.id); });
+    }).catch(error => { note(error); liveFailures++; recoveryComplete = false; }).finally(() => { item.jobs--;if(item.jobs===0)pending.delete(session.id); });
   }
   // Callbacks are synchronous notifications; all async failures are observed by jobs.
   const stopCreated = ctx.on('agent/created', ({ agent }) => { schedule(agent.session); return undefined; });
@@ -221,6 +201,7 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
     jobs=jobs.then(async()=>{await eventStore.signPending(event=>signUsageEvent(core,event));if(core.getConsent()==='granted'){try{await inventory.scan();}catch{note(new UsageError('INVENTORY_FAILED'));}}reporter.start();}).catch(error=>note(error));
   };
   const stopCore=coreLink.onChange(attachCore);attachCore(coreLink.status(),coreLink.get());
+  let recovery = Promise.resolve();
   const api = {
     /** @param {import('../core/index.js').Filter} [filter] */
     query: (filter = {}) => store.query(filter),
@@ -254,42 +235,41 @@ export function mountUsage(ctx, domain, eventDomain, config, coreLink, commandSo
       const current=coreState(),outbox=reporter.health(),{available,source,lastScanAt,lastError,failureKind,skipped,detail}=inventory.health();
       return { pending: pending.size, recoveryComplete, failures: { ...failures }, consent:current.consent, core:coreLink.status(), deviceId:current.deviceId, outbox, withdrawal:eventStore.getSnapshot().withdrawal, inventory:{available,source,lastScanAt,lastError,failureKind,skipped,detail}, filtered:{...filtered} };
     },
-    async drain() { await jobs; await inventory.drain(); await reporter.drain(); await store.drain(); await eventStore.drain(); },
+    async drain() { await recovery; await jobs; await inventory.drain(); await reporter.drain(); await store.drain(); await eventStore.drain(); },
     async reconcile() {
       if (closing) throw new UsageError('STORE_CLOSED');
-      const run = jobs.then(async () => {
-        let complete = true;
-        for (const snapshot of await ctx.sessionPersistence.list()) {
-          if (closing) { complete = false; break; }
-          try { await observeCold(snapshot.header.id); }
-          catch (error) { note(error); complete = false; }
-        }
-        // Include just-created live sessions not yet materialized in list().
-        for (const session of ctx.sessions.list()) {
-          if (closing) { complete = false; break; }
-          try { await observeLive(session); }
-          catch (error) { note(error); complete = false; }
-        }
-        recoveryComplete = complete;
+      const run = recovery.then(async () => {
+        if (closing) return;
+        recoveryComplete = false;
+        const before = liveFailures;
+        const complete = await recoverSessions(ctx, store, observeLive, verifyTerminal, () => closing, note);
+        recoveryComplete = complete && before === liveFailures;
       });
-      jobs = run.catch(error => { note(error); recoveryComplete = false; });
+      recovery = run.catch(error => { note(error); recoveryComplete = false; });
       await run;
     },
   };
   ctx.provide('hanameshUsage', api);
   // CLI-only hosts still record locally. This child mounts only when Connection exists.
   ctx.inject(['connection'], child => { mountTransport(child, api); });
-  const ready = Promise.all([
-    api.reconcile().catch(error => { note(error); recoveryComplete = false; }),
-    inventory.start().catch(() => { note(new UsageError('INVENTORY_FAILED')); }),
-  ]).then(()=>{});
+  // DSH announces its web address after the loader settles. Never join that
+  // wait from plugin startup, or serialize live commands behind history.
+  const ready = inventory.start().catch(() => { note(new UsageError('INVENTORY_FAILED')); });
+  const recovered = ready.then(async () => {
+    if (closing) return;
+    try {
+      const host = /** @type {{loader?:{await?():Promise<void>}}} */(ctx);
+      await host.loader?.await?.();
+    } catch (error) { note(error); return; }
+    if (!closing) await api.reconcile().catch(() => {}); // already reported by recovery
+  });
   return {
-    api, ready, pages,
+    api, ready, recovered, pages,
     async close() {
       if (closing) return;
       closing = true;
       stopEvent(); stopCreated();tools.close();commandFacts.close();pages.close();await stopPages.dispose();stopCore();stopConsent?.();reporter.stop();coreLink.close();
-      try { await jobs; await inventory.close(); await reporter.drain(); await store.close(); await eventStore.drain(); }
+      try { await recovery; await jobs; await inventory.close(); await reporter.drain(); await store.close(); await eventStore.drain(); }
       finally { await Promise.all([domain.close(),eventDomain.close()]); }
     },
   };
