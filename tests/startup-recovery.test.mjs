@@ -74,16 +74,25 @@ test('startup recovery bounds whole snapshot writes independently of history siz
 
 test('unload saves a partial batch, restart resumes missing sessions and discovers appended turns',async()=>{
   const paused=Promise.withResolvers(), resume=Promise.withResolvers();
-  const first=history(160,{onRead(id){if(id==='past-90'){paused.resolve();return resume.promise;}}});
+  const early=Promise.withResolvers(), proceed=Promise.withResolvers();
+  const first=history(160,{onRead(id){
+    if(id==='past-70'){early.resolve();return proceed.promise;}
+    if(id==='past-90'){paused.resolve();return resume.promise;}
+  }});
   const h=await first.mounted;
-  await paused.promise;
+  await early.promise;
   assert.equal(h.api.query().total,64);
+  const initial=structuredClone(h.g.snapshot);
+  proceed.resolve();
+  await paused.promise;
+  assert.deepEqual(first.stats.checkpoints,[64,80]);
+  assert.equal(h.api.query().total,80);
   const crash=structuredClone(h.g.snapshot);
   const closing=h.close();
   resume.resolve();
   await closing;
   assert.equal(h.g.snapshot.records.length,90);
-  for (const snapshot of [crash,h.g.snapshot]) {
+  for (const snapshot of [initial,crash,h.g.snapshot]) {
     const rows = new Map([['past-0',[...session().events,...session({turn:1}).events.map(e=>({...e,seq:e.seq+3}))]]]);
     const second=history(160,{snapshot,rows});
     const later=await second.mounted;
