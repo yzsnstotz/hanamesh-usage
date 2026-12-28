@@ -105,10 +105,10 @@ test('a long outage is asked less and less often, and every record survives it',
  f.site.answer=null;for(let at=now+6*HOUR;at<now+9*HOUR;at+=MINUTE)await f.round(at);
  assert.deepEqual(await f.state(),['sent','sent','sent']);assert.equal(f.site.credited,4);
 });
-test('a website that is busy or down for a whole day loses nothing, however many attempts that takes',async t=>{
+test('a website that is busy or down for three days loses nothing, however many attempts that takes',async t=>{
  for(const [status,code] of [[429,'USAGE_RATE_LIMITED'],[503,'USAGE_STORAGE_UNAVAILABLE']]){
-  const f=await setup(t);f.site.answer=refuse(status,code);for(let at=now;at<now+24*HOUR;at+=HOUR)await f.round(at);
-  assert.ok(uses(f.site).length>ACCOUNT_REFUSALS);assert.deepEqual(await f.state(),['unconfirmed']);f.site.answer=null;await f.round(now+26*HOUR);assert.deepEqual(await f.state(),['sent']);
+  const f=await setup(t);f.site.answer=refuse(status,code);for(let at=now;at<now+3*ACCOUNT_GRACE;at+=HOUR)await f.round(at);
+  assert.ok(uses(f.site).length>ACCOUNT_REFUSALS);assert.deepEqual(await f.state(),['unconfirmed']);f.site.answer=null;await f.round(now+3*ACCOUNT_GRACE+2*HOUR);assert.deepEqual(await f.state(),['sent']);
  }
 });
 test('one record the website can never take does not hold up the others',async t=>{
