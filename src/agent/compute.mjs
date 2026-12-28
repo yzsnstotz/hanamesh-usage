@@ -2,6 +2,7 @@ import {splitComputeUsage} from '../core/compute.js';
 import {computeEventForTurn, computeSigningJSON, computeTokensForCap, maxComputeTokensPerEvent} from '../core/compute-event.js';
 import {hostContext} from './runtime.mjs';
 import {readComputeTurns} from './transcript.mjs';
+import {sendable} from './resend.mjs';
 
 const received = row => row.delivery?.state === 'sent' || row.delivery?.state === 'duplicate';
 
@@ -62,10 +63,10 @@ export async function collectAgentCompute(r, {eligible, consentId, deviceId, act
   }
   for (const turn of await r.store.computeRows()) {
     for (const {wire,delivery} of turn.events) {
-      if (delivery || wire.deviceId !== deviceId || !wire.nonce.startsWith('g' + consentId + '.')) continue;
+      if (!sendable(delivery,now) || wire.deviceId !== deviceId || !wire.nonce.startsWith('g' + consentId + '.')) continue;
       if (computeTokensForCap(wire.compute) > maxTokens) continue;
       await active();
-      await send(wire,value=>r.store.markCompute(turn.turnKey,wire.eventId,value),wire.eventId);
+      await send(wire,value=>r.store.markCompute(turn.turnKey,wire.eventId,value),wire.eventId,delivery);
     }
   }
 }

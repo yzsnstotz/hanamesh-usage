@@ -3,6 +3,7 @@ import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {matchesCatalog} from './catalog.mjs';
 import {agentLock} from './sender-lock.mjs';
+import {scheduleLegacy,sendable} from './resend.mjs';
 
 export async function readJSON(path,fallback) {
   try{return JSON.parse(await readFile(path,'utf8'));}catch(error){if(error.code === 'ENOENT')return fallback;throw error;}
@@ -151,7 +152,17 @@ export class AgentStore {
       if(owners.length===1)result.push({...row,hanaRef:owners[0].hanaRef});
     }return result;
   }
-  async pending(catalog,now=Date.now()){return (await this.eligible(catalog,now)).filter(row=>!row.delivery);}
+  async pending(catalog,now=Date.now()){return (await this.eligible(catalog,now)).filter(row=>sendable(row.delivery,now));}
+  /** Records left unconfirmed by earlier versions get a time to go again. Their signed bytes are not touched. */
+  async scheduleResends(now=Date.now(),random=Math.random){return this.mutate(async()=>{
+    for(const row of await this.rows()){const delivery=row?.wire&&scheduleLegacy(row.delivery,now,random);if(delivery)await atomicJSON(join(this.dir,`${row.factId}.json`),{...row,delivery});}
+    let names;try{names=await readdir(this.installDir);}catch(error){if(error.code!=='ENOENT')throw error;names=[];}
+    for(const name of names.filter(n=>/^[a-f0-9-]{36}\.json$/.test(n))){const path=join(this.installDir,name),entry=await readJSON(path,null),delivery=entry?.wire&&scheduleLegacy(entry.delivery,now,random);if(delivery)await atomicJSON(path,{...entry,delivery});}
+    for(const turn of await this.computeRows()){
+      let changed=false;for(const event of turn.events){const delivery=scheduleLegacy(event.delivery,now,random);if(delivery){event.delivery=delivery;changed=true;}}
+      if(changed)await atomicJSON(join(this.computeDir,turn.turnKey+'.json'),turn);
+    }
+  });}
   async installState(eventId){if(!/^[a-f0-9-]{36}$/.test(eventId))throw Error('AGENT_EVENT_INVALID');return readJSON(join(this.installDir,`${eventId}.json`),null);}
   async freezeInstall(factId,wire){return this.mutate(async()=>{
     const existing=await this.installState(wire.eventId);if(existing)return existing.wire??null;

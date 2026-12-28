@@ -20,6 +20,7 @@ async function reports(r, {page:current = 1}) {
   const records = rows.map(row => {
     const delivery = row.delivery?.state;
     const state = delivery === 'sent' || delivery === 'duplicate' ? 'uploaded'
+      : delivery === 'unconfirmed' && row.delivery.retry && row.delivery.code !== 'UPLOAD_ATTEMPT_UNCONFIRMED' ? 'waiting'
       : delivery === 'rejected' || delivery === 'unconfirmed' ? delivery : 'waiting';
     count[state]++;
     return {host:row.channel, plugin:row.remotePluginName ?? row.pluginId ?? null, feature:row.feature, state,

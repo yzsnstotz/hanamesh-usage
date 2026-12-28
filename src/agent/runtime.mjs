@@ -57,7 +57,14 @@ export async function runtime(env=process.env) {
 }
 export async function requestJSON(origin,path,init={},timeoutMs=10000) {
   const response=await fetch(new URL(path,origin),{...init,redirect:'error',credentials:'omit',signal:AbortSignal.timeout(timeoutMs)});
-  let body;try{body=await response.json();}catch{throw new Error(response.ok?'AGENT_RESPONSE_INVALID':`AGENT_HTTP_${response.status}_UNREADABLE`);}
-  if(!response.ok)throw new Error(/^[A-Z][A-Z0-9_]{0,79}$/.test(body?.error?.code)?body.error.code:`AGENT_HTTP_${response.status}`);
+  const failure=(code,facts={})=>{
+    const after=response.headers.get('retry-after'),seconds=/^\d{1,9}$/.test(after??'')?Number(after)*1000:Date.parse(after??'')-Date.now();
+    return Object.assign(new Error(code),{status:response.status,readable:false,retryAfterMs:Number.isFinite(seconds)?seconds:null,...facts});
+  };
+  let body;try{body=await response.json();}catch{throw failure(response.ok?'AGENT_RESPONSE_INVALID':`AGENT_HTTP_${response.status}_UNREADABLE`);}
+  if(!response.ok){
+    const readable=/^[A-Z][A-Z0-9_]{0,79}$/.test(body?.error?.code);
+    throw failure(readable?body.error.code:`AGENT_HTTP_${response.status}`,{readable,durability:body?.error?.durability});
+  }
   return body;
 }

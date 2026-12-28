@@ -89,7 +89,7 @@ if(command==='mcp'||command==='mcp-ready') {
       const id=process.argv[3];if(!/^[a-f0-9]{64}$/.test(id ?? ''))throw new Error('AGENT_FACT_INVALID');
       const row=(await r.store.rows()).find(row=>row.factId===id);
       if(!row||row.delivery?.state!=='unconfirmed')throw new Error('AGENT_RESEND_UNAVAILABLE');
-      await r.store.mark(id,null);result={pending:id,notice:'原签名字节保持不变；下次发送重新签请求头。'};
+      await r.store.mark(id,{...row.delivery,retry:{attempts:row.delivery.retry?.attempts??0,nextAt:0}});result={pending:id,notice:'原签名字节保持不变；下次发送重新签请求头。'};
     } else if(command==='status')result=await status(r);
     else throw new Error('AGENT_COMMAND_INVALID');
     process.stdout.write(`${JSON.stringify(result)}\n`);

@@ -48,14 +48,13 @@ test('no network before consent, catalog unavailable does not downgrade, unliste
  await uploadOnce(f.r,{now:Date.parse('2026-10-16T00:00:00.000Z'),request:f.request});assert.equal(f.posted.length,0);assert.ok(!f.calls.includes('register'));
  f.r.cachedCatalog=null;await assert.rejects(uploadOnce(f.r,{request:async()=>({schemaVersion:1})}),/AGENT_CATALOG_INVALID/);
 });
-test('signed channel/feature/result, minimal fields, stable bytes on explicit retry and no automatic replay after unknown commit',async t=>{
+test('signed channel/feature/result, minimal fields, and the same bytes again after an unknown commit',async t=>{
  const f=await fixture(t);await f.r.store.record(f.row,true);
  let sentBody;
  await assert.rejects(uploadOnce(f.r,{now:Date.parse('2026-10-16T00:00:00.000Z'),request:async(o,p,i)=>{if(p==='/v2/usage/events'){sentBody=i.body;throw new Error('commit unknown');}return f.request(o,p,i);}}));
  assert.equal((await f.r.store.rows())[0].delivery.state,'unconfirmed');
- await uploadOnce(f.r,{now:Date.parse('2026-10-16T00:00:00.000Z'),request:f.request});assert.equal(f.posted.filter(row=>row.action==='use').length,0,'unknown use must not replay');assert.equal(f.posted.filter(row=>row.action==='install').length,1,'independent first actual call install');
- await f.r.store.mark(f.row.factId,null);
- await uploadOnce(f.r,{now:Date.parse('2026-10-16T00:00:00.000Z'),request:async(o,p,i)=>{if(p==='/v2/usage/events'&&JSON.parse(i.body)[0].action==='use')assert.equal(i.body,sentBody);return f.request(o,p,i);}});
+ assert.equal((await uploadOnce(f.r,{now:Date.parse('2026-10-16T00:00:30.000Z'),request:()=>assert.fail('too early')})).state,'waiting');
+ await uploadOnce(f.r,{now:Date.parse('2026-10-16T00:05:00.000Z'),request:async(o,p,i)=>{if(p==='/v2/usage/events'&&JSON.parse(i.body)[0].action==='use')assert.equal(i.body,sentBody);return f.request(o,p,i);}});
  assert.deepEqual(Object.keys(f.posted.find(row=>row.action==='use')),['deviceId','hanaRef','action','occurredAt','eventId','nonce','channel','feature','success','signature']);
  assert.equal((await f.r.store.rows())[0].delivery.state,'sent');
 });

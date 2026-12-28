@@ -83,11 +83,11 @@ test('unbound data stays local; unlisted and ambiguous never create an install',
  const f=await fixture(t);await f.r.store.record(row,true);const {uploadOnce}=await load('agent/upload.mjs');assert.equal((await uploadOnce(f.r,{now,request:()=>assert.fail('usage request before consent')})).state,'withheld');
  const g=await sender(t);await g.r.store.record({...row,pluginId:'unknown@market'},true);await g.r.store.record({...row,factId:'b'.repeat(64),disposition:'ambiguous',pluginId:null,feature:null,success:null},true);await uploadOnce(g.r,{now:now+1000,request:g.request});assert.deepEqual(g.posted,[]);
 });
-test('unknown install commit freezes bytes and never automatically replays or invents a later success',async t=>{
+test('unknown install commit freezes bytes, sends the same bytes again later and never invents a later success',async t=>{
  const f=await sender(t);await f.r.store.record({...row,success:false},true);const {uploadOnce}=await load('agent/upload.mjs');let original;
  await assert.rejects(uploadOnce(f.r,{now:now+1000,request:async(o,p,i)=>{if(p==='/v2/usage/events'&&JSON.parse(i.body)[0].action==='install'){original=JSON.parse(i.body)[0];throw Error('UNKNOWN_INSTALL_COMMIT');}return f.request(o,p,i);}}),/UNKNOWN_INSTALL_COMMIT/);
  const stored=await f.r.store.installState(original.eventId);assert.equal(stored.delivery.state,'unconfirmed');assert.deepEqual(stored.wire,original);assert.equal(stored.wire.success,false);
- await uploadOnce(f.r,{now:now+2000,request:f.request});assert.equal(f.posted.length,1);await f.r.store.prune(catalog.settings,now+31*86400000);const expired=await f.r.store.installState(original.eventId);assert.equal(expired.wire,undefined);assert.equal(expired.delivery.state,'expired');
+ await uploadOnce(f.r,{now:now+2000,request:f.request});assert.equal(f.posted.length,1,'only the use so far');await f.r.store.prune(catalog.settings,now+31*86400000);const expired=await f.r.store.installState(original.eventId);assert.equal(expired.wire,undefined);assert.equal(expired.delivery.state,'expired');
 });
 test('only the exact SQLite experimental notice is filtered; genuine warnings and failures stay visible',async t=>{
  const f=await fixture(t);const {spawnSync}=await import('node:child_process');const url=pathToFileURL(join(codeRoot,'lib/agent/sender-lock.mjs')).href;
