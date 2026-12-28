@@ -19,8 +19,8 @@ test('USAGE02-S1 event encoding matches the formal six-key UTF8 vector; optional
   const expected='{"deviceId":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","hanaRef":"@test/app","action":"use","occurredAt":"2026-10-14T10:00:00.000Z","eventId":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","nonce":"event_nonce_0001"}';
   assert.deepEqual(Buffer.from(signingJSON(input),'utf8'),Buffer.from(expected,'utf8'));
 });
-test('USAGE02-S2 unknown COMMIT remains unconfirmed and never schedules automatic resubmission',async t=>{
-  const f=await fixture(t);try{f.reporter.start();assert.equal(await f.reporter.runOnce(),'unconfirmed');assert.equal(f.reporter.health().state,'unconfirmed');assert.equal(f.reporter.health().lastError,'USAGE_STORAGE_UNAVAILABLE');assert.equal(f.store.query().events[0].upload.state,'pending');const count=f.requests();t.mock.timers.tick(3600000);await f.reporter.drain();assert.equal(f.requests(),count);}finally{f.reporter.stop();}
+test('USAGE02-S2 unknown COMMIT is shown as unconfirmed and sent again later under the same id',async t=>{
+  const f=await fixture(t);try{f.reporter.start();assert.equal(await f.reporter.runOnce(),'backoff');assert.equal(f.reporter.health().state,'backoff');assert.equal(f.reporter.health().lastError,'USAGE_STORAGE_UNAVAILABLE');const [event]=f.store.query().events;assert.equal(event.upload.state,'pending');assert.equal(f.reporter.delivery(event).delivery,'unconfirmed');const count=f.requests();t.mock.timers.tick(59999);await f.reporter.drain();assert.equal(f.requests(),count);t.mock.timers.tick(1);await f.reporter.drain();assert.equal(f.requests(),count+1);}finally{f.reporter.stop();}
 });
 test('USAGE02-S3 HTTP200 cannot legitimize a service-only pending-host-commit result',async t=>{
   const f=await fixture(t,{status:200,body:{accepted:1,duplicates:0,rejected:[],durability:'pending-host-commit'}});try{assert.equal(await f.reporter.runOnce(),'backoff');assert.equal(f.reporter.health().lastError,'UPLOAD_RESPONSE_INVALID');assert.equal(f.store.query().events[0].upload.state,'pending');}finally{f.reporter.stop();}
@@ -31,6 +31,6 @@ test('USAGE02-S4 an ordinary 503 without the formal unknown marker is not claime
 test('USAGE02-S5 final DELETE count must be a number; null is not a successful zero',async t=>{
   const f=await fixture(t,{status:200,body:{deletedEvents:null}});try{assert.equal(await f.reporter.withdraw(),'backoff');assert.equal(f.store.getSnapshot().withdrawal.deletedEvents,null);assert.equal(f.store.getSnapshot().withdrawal.state,'pending');}finally{f.reporter.stop();}
 });
-test('USAGE02-S6 unknown DELETE COMMIT is not successful deletion and never automatically retries',async t=>{
-  const f=await fixture(t);try{assert.equal(await f.reporter.withdraw(),'unconfirmed');assert.equal(f.store.getSnapshot().withdrawal.state,'unconfirmed');assert.equal(f.store.getSnapshot().withdrawal.deletedEvents,null);const count=f.requests();t.mock.timers.tick(3600000);await f.reporter.drain();assert.equal(f.requests(),count);}finally{f.reporter.stop();}
+test('USAGE02-S6 unknown DELETE COMMIT is not successful deletion and is asked for again',async t=>{
+  const f=await fixture(t);try{assert.equal(await f.reporter.withdraw(),'backoff');assert.equal(f.store.getSnapshot().withdrawal.state,'unconfirmed');assert.equal(f.store.getSnapshot().withdrawal.deletedEvents,null);const count=f.requests();t.mock.timers.tick(60000);await f.reporter.drain();assert.equal(f.requests(),count+1);}finally{f.reporter.stop();}
 });

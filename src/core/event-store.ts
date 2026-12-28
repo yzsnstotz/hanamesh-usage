@@ -173,7 +173,7 @@ export class EventStore {
       const cutoff=at-backfillWindowDays*DAY_MS;
       let changed=false;
       const events=this.snapshot.events.map(event=>{
-        if(event.deviceId!==deviceId||isUnconfirmed(event))return event;
+        if(event.deviceId!==deviceId)return event;
         const occurred=Date.parse(event.occurredAt);
         const pending=event.upload.state==='pending'&&occurred<cutoff;
         const oldClockRejection=event.upload.state==='rejected'&&event.upload.code==='USAGE_CLOCK_SKEW'&&event.upload.sentAt!==null
@@ -240,7 +240,7 @@ export class EventStore {
       if(ids.size!==eventIds.length)throw new UsageError('INVALID_UPLOAD_RESULT');
       const events=this.snapshot.events.map(event=>{
         if(!ids.has(event.eventId))return structuredClone(event);
-        if(event.upload.state!=='pending'||event.upload.code==='USAGE_STORAGE_UNAVAILABLE')throw new UsageError('INVALID_UPLOAD_RESULT');
+        if(event.upload.state!=='pending')throw new UsageError('INVALID_UPLOAD_RESULT');
         found++;return {...structuredClone(event),upload:{...event.upload,code:pending?'UPLOAD_ATTEMPT_UNCONFIRMED':null}};
       });
       if(found!==ids.size)throw new UsageError('INVALID_UPLOAD_RESULT');

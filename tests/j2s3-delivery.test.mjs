@@ -21,7 +21,7 @@ test('S06-P01 ordinary documented failure retry preserves event bytes and refres
   assert.equal(f.reporter.health().sent,1);
 });
 
-test('S06-P04b work queued before unknown response and an already scheduled timer cannot replay it',async t=>{
+test('S06-P04b work queued before unknown response sends the same bytes again',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const entered=deferred(),reply=deferred();
   const f=deliveryFixture(t,()=>{entered.resolve();return reply.promise;});
@@ -29,8 +29,8 @@ test('S06-P04b work queued before unknown response and an already scheduled time
   const first=f.reporter.runOnce();await entered.promise;
   const second=f.reporter.runOnce();t.mock.timers.tick(5000);
   reply.resolve(json({error:{code:'USAGE_STORAGE_UNAVAILABLE',message:'Usage storage is unavailable.',durability:'unconfirmed'}},503));
-  assert.deepEqual(await Promise.all([first,second]),['unconfirmed','unconfirmed']);
-  t.mock.timers.tick(3600000);await f.reporter.drain();assert.equal(f.requests.length,1);assert.equal(f.reporter.health().state,'unconfirmed');
+  assert.deepEqual(await Promise.all([first,second]),['backoff','backoff']);
+  t.mock.timers.tick(3600000);await f.reporter.drain();assert.ok(f.requests.length>1);assert.equal(new Set(f.requests.map(r=>r.options.body)).size,1);assert.equal(f.reporter.health().state,'backoff');
 });
 
 test('S06-P01b legal committed ingestion has a visible receipt and independently verified signature',async t=>{
@@ -63,25 +63,25 @@ test('S06-P03 mixed counts never identify first/duplicate events by array positi
   assert.deepEqual(states[0],states[1],'counts have no per-event accepted/duplicate association');
 });
 
-test('S06-P04 unknown POST commit stays visible and schedules no automatic replay',async t=>{
+test('S06-P04 unknown POST commit stays visible and the same signed event is sent again, also after a restart',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const f=deliveryFixture(t,()=>json({error:{code:'USAGE_STORAGE_UNAVAILABLE',message:'Usage storage is unavailable.',durability:'unconfirmed'}},503));
   await f.record(f.input('unknown-post')); await f.reporter.runOnce();
   const health=f.reporter.health();
-  assert.equal(health.state,'unconfirmed'); assert.equal(health.lastError,'USAGE_STORAGE_UNAVAILABLE');
-  assert.equal(health.nextAttemptAt,null); assert.equal(health.sent,0); assert.equal(f.store.query().total,1);
+  assert.equal(health.state,'backoff'); assert.equal(health.lastError,'USAGE_STORAGE_UNAVAILABLE');
+  assert.notEqual(health.nextAttemptAt,null); assert.equal(health.sent,0); assert.equal(f.store.query().total,1);
   const original=JSON.stringify(core.wireEvent(f.store.getSnapshot().events[0]));
   // runOnce has no user intent, whether queued directly or dispatched by start.
   const queued=[f.reporter.runOnce(),f.reporter.runOnce()];f.reporter.start();
-  assert.deepEqual(await Promise.all(queued),['unconfirmed','unconfirmed']);
-  t.mock.timers.tick(3600000);await f.reporter.drain();
-  await f.reporter.grant();t.mock.timers.tick(3600000);await f.reporter.drain();
-  assert.equal(f.requests.length,1);
+  assert.deepEqual(await Promise.all(queued),['backoff','backoff']);
+  await f.reporter.grant();t.mock.timers.tick(5000);await f.reporter.drain();
   assert.equal(JSON.stringify(core.wireEvent(f.store.getSnapshot().events[0])),original);
   f.reporter.stop();
   const reopened=new core.EventStore(f.global,5000,()=>Date.parse('2026-10-15T00:00:02.000Z'));
   const restarted=f.makeReporter(reopened);
-  try{restarted.start();assert.equal(await restarted.runOnce(),'unconfirmed');t.mock.timers.tick(3600000);await restarted.drain();assert.equal(f.requests.length,1);}finally{restarted.stop();}
+  const before=f.requests.length;
+  try{assert.equal(restarted.delivery(reopened.getSnapshot().events[0]).delivery,'unconfirmed');restarted.start();t.mock.timers.tick(5000);await restarted.drain();assert.equal(f.requests.length,before+1);}finally{restarted.stop();}
+  assert.equal(new Set(f.requests.map(r=>r.options.body)).size,1);
 });
 
 test('S06-P05 event rejection is associated by eventId and remains visible with no raw error',async t=>{
@@ -109,13 +109,13 @@ test('S06-P06 consent withdrawal persists clear before bodyless DELETE and accep
   }
 });
 
-test('S06-P07 unknown DELETE commit is not deleted/zero and never schedules automatic retry',async t=>{
+test('S06-P07 unknown DELETE commit is not deleted/zero and is tried again',async t=>{
   const f=deliveryFixture(t,()=>json({error:{code:'USAGE_STORAGE_UNAVAILABLE',message:'Usage storage is unavailable.',durability:'unconfirmed'}},503));
   await f.record(f.input('unknown-delete')); f.setConsent('withheld');
   await f.reporter.withdraw('2026-10-15T00:00:01.000Z');
   const withdrawal=f.store.getSnapshot().withdrawal;
   assert.equal(withdrawal.state,'unconfirmed'); assert.equal(withdrawal.deletedEvents,null);
-  assert.equal(withdrawal.lastError,'USAGE_STORAGE_UNAVAILABLE'); assert.equal(f.reporter.health().nextAttemptAt,null);
+  assert.equal(withdrawal.lastError,'USAGE_STORAGE_UNAVAILABLE'); assert.notEqual(f.reporter.health().nextAttemptAt,null);
   assert.equal(f.store.query().total,0);
 });
 

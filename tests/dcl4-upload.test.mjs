@@ -109,7 +109,7 @@ test('DCL4 20 persisted refusals map to actionable end states without re-uploadi
   }
 });
 
-test('DCL4 old pending retires using the live window, exact boundary can send, and an unknown commit stays pending', async t => {
+test('DCL4 old pending retires using the live window, exact boundary can send, and an old unknown commit retires too', async t => {
   const older = makeEvent(rows[1], 40);
   const atCutoff = {...makeEvent(rows[2], 41), occurredAt: new Date(now-7*86400000).toISOString()};
   const otherDevice = {...makeEvent(rows[3], 42),deviceId:Buffer.alloc(32, 27).toString('base64url')};
@@ -133,7 +133,7 @@ test('DCL4 old pending retires using the live window, exact boundary can send, a
   const held = {...older, upload: {...older.upload,code:'UPLOAD_ATTEMPT_UNCONFIRMED'}};
   const recovery = new EventStore(memory([held,otherDevice]));
   await recovery.expirePending(deviceId, 7, now);
-  assert.deepEqual(recovery.getSnapshot().events, [held,otherDevice]);
+  assert.deepEqual(recovery.getSnapshot().events, [{...held,upload:{...held.upload,state:'rejected',code:'USAGE_BACKFILL_EXPIRED'}},otherDevice]);
 });
 
 test('DCL4 a sent install remains the same fact across inventory restart and history retention', async t => {
