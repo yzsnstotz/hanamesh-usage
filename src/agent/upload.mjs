@@ -45,7 +45,7 @@ export async function uploadOnce(r,{now=Date.now(),request=(origin,path,init)=>r
     if(result?.durability!=='committed'||Object.keys(result).sort().join('|')!=='accepted|duplicates|durability|rejected'||!Number.isSafeInteger(result.accepted)||!Number.isSafeInteger(result.duplicates)||!Array.isArray(result.rejected)||result.accepted+result.duplicates+result.rejected.length!==1||result.accepted<0||result.duplicates<0)throw Error('AGENT_UPLOAD_RESPONSE_INVALID');
     if(result.rejected.length&&result.rejected[0].eventId!==wire.eventId)throw Error('AGENT_UPLOAD_RESPONSE_INVALID');
     }catch(error){
-      const outcome=afterFailure(error,sent);await mark(outcome.delivery);
+      const outcome=afterFailure(error,sent,now);await mark(outcome.delivery);
       if(outcome.delivery.state==='rejected')await rm(marker,{force:true});
       if(outcome.pause){pause=nextPause(pause,error,now,random);await atomicJSON(pausePath,pause);}
       throw error;

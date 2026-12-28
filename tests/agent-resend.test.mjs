@@ -11,7 +11,7 @@ import {fileURLToPath} from 'node:url';
 import {AgentStore} from '../lib/agent/store.mjs';
 import {requestJSON} from '../lib/agent/runtime.mjs';
 import {uploadOnce} from '../lib/agent/upload.mjs';
-import {ACCOUNT_ATTEMPTS,RESENDS_PER_ROUND} from '../lib/agent/resend.mjs';
+import {ACCOUNT_GRACE,ACCOUNT_REFUSALS,RESENDS_PER_ROUND} from '../lib/agent/resend.mjs';
 
 const MINUTE=60_000,HOUR=60*MINUTE,now=Date.parse('2026-12-28T00:00:00.000Z');
 const consentId='11111111-1111-4111-8111-111111111111',deviceId='D'.repeat(43);
@@ -79,19 +79,25 @@ test('install and compute records follow the same rule',async t=>{
 });
 
 test('answers about the record itself end it at once; the next record still goes',async t=>{
- for(const [status,code] of [[401,'USAGE_SIGNATURE_INVALID'],[400,'USAGE_INPUT_INVALID'],[409,'USAGE_CONSENT_WITHDRAWN'],[422,'USAGE_EVENT_HOST_REJECTED']]){
+ for(const [status,code] of [[401,'USAGE_SIGNATURE_INVALID'],[401,'USAGE_DEVICE_REVOKED'],[400,'USAGE_INPUT_INVALID'],[409,'USAGE_CONSENT_WITHDRAWN'],[422,'USAGE_EVENT_HOST_REJECTED']]){
   const f=await setup(t,2);f.site.answer=refuse(status,code);await f.round(now);assert.deepEqual(await f.state(),['rejected',null],code);
   f.site.answer=null;await f.round(now+MINUTE);assert.deepEqual(await f.state(),['rejected','sent']);
   const sent=uses(f.site).length;await f.round(now+5*HOUR);assert.equal(uses(f.site).length,sent);
  }
 });
-test('a sign-in refusal is asked a bounded number of times, and recovers if it was temporary',async t=>{
- const f=await setup(t);f.site.answer=refuse(401,'USAGE_AUTH_REQUIRED');let at=now;
- for(let i=0;i<40;i++){await f.round(at);at+=HOUR*1.5;}
- assert.equal(uses(f.site).length,ACCOUNT_ATTEMPTS);assert.deepEqual(await f.state(),['rejected']);
- const g=await setup(t);g.site.answer=refuse(401,'USAGE_AUTH_REQUIRED');await g.round(now);g.site.answer=null;await g.round(now+HOUR);assert.deepEqual(await g.state(),['sent']);
+test('a sign-in refusal is asked for a day and then no more, and recovers if it was temporary',async t=>{
+ const f=await setup(t);f.site.answer=refuse(401,'USAGE_AUTH_REQUIRED');
+ for(let at=now;at<now+ACCOUNT_GRACE;at+=HOUR)await f.round(at);assert.ok(uses(f.site).length>ACCOUNT_REFUSALS);assert.deepEqual(await f.state(),['unconfirmed'],'not within the first day');
+ for(let at=now+ACCOUNT_GRACE;at<now+3*ACCOUNT_GRACE;at+=HOUR)await f.round(at);assert.deepEqual(await f.state(),['rejected']);assert.ok(uses(f.site).length<=30);
+ const g=await setup(t);g.site.answer=refuse(401,'USAGE_AUTH_REQUIRED');await g.round(now);await g.round(now+30*HOUR);assert.deepEqual(await g.state(),['unconfirmed'],'a day alone is not enough');
+ g.site.answer=null;await g.round(now+32*HOUR);assert.deepEqual(await g.state(),['sent']);
 });
-
+test('refusals are counted apart from outages: one of them after a long outage ends nothing',async t=>{
+ for(const outage of [({response})=>response.destroy(),({send})=>send(530,'error code: 1033')])for(const answer of [refuse(401,'USAGE_AUTH_REQUIRED'),({send})=>send(403,'<html>')]){
+  const f=await setup(t);f.site.answer=outage;for(let i=0;i<30;i++)await f.round(now+i*HOUR);
+  f.site.answer=answer;await f.round(now+31*HOUR);assert.deepEqual(await f.state(),['unconfirmed']);f.site.answer=null;await f.round(now+33*HOUR);assert.deepEqual(await f.state(),['sent']);
+ }
+});
 test('a long outage is asked less and less often, and every record survives it',async t=>{
  const f=await setup(t,3);f.site.answer=refuse(503,'USAGE_STORAGE_UNAVAILABLE');
  for(let at=now;at<now+6*HOUR;at+=MINUTE)await f.round(at);
@@ -102,7 +108,7 @@ test('a long outage is asked less and less often, and every record survives it',
 test('a website that is busy or down for a whole day loses nothing, however many attempts that takes',async t=>{
  for(const [status,code] of [[429,'USAGE_RATE_LIMITED'],[503,'USAGE_STORAGE_UNAVAILABLE']]){
   const f=await setup(t);f.site.answer=refuse(status,code);for(let at=now;at<now+24*HOUR;at+=HOUR)await f.round(at);
-  assert.ok(uses(f.site).length>ACCOUNT_ATTEMPTS);assert.deepEqual(await f.state(),['unconfirmed']);f.site.answer=null;await f.round(now+26*HOUR);assert.deepEqual(await f.state(),['sent']);
+  assert.ok(uses(f.site).length>ACCOUNT_REFUSALS);assert.deepEqual(await f.state(),['unconfirmed']);f.site.answer=null;await f.round(now+26*HOUR);assert.deepEqual(await f.state(),['sent']);
  }
 });
 test('one record the website can never take does not hold up the others',async t=>{

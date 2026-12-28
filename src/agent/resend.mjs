@@ -7,8 +7,9 @@ const RECORD_MAX=HOUR,SENDER_MAX=15*MINUTE,RETRY_AFTER_MAX=HOUR;
 const LEGACY_SPREAD=30*MINUTE;
 /** Per round, after the new records. A long backlog drains slowly and leaves room for others behind the same address. */
 export const RESENDS_PER_ROUND=10;
-/** Sign-in and permission answers can be temporary (a wrong clock, an identity outage), but they are not asked for ever. */
-export const ACCOUNT_ATTEMPTS=8;
+/** Sign-in and permission answers can be temporary (a wrong clock, a filter in front of the website), but they are not asked for
+ * ever: a record ends after this many of them, no sooner than a day after the first. Outages in between do not count. */
+export const ACCOUNT_REFUSALS=8,ACCOUNT_GRACE=24*HOUR;
 
 const double=(attempts,max)=>Math.min(MINUTE*2**Math.min(attempts-1,20),max);
 const spread=(ms,random)=>Math.round(ms*(1+random()*0.2));
@@ -23,17 +24,18 @@ export const scheduleLegacy=(delivery,now,random)=>legacy(delivery)?{...delivery
 /** Stored before the request leaves. A process killed from here on finds a schedule, not a dead record. */
 export function attempt(delivery,now,random){
   const attempts=(delivery?.retry?.attempts??0)+1;
-  return {state:'unconfirmed',code:'UPLOAD_ATTEMPT_UNCONFIRMED',retry:{attempts,nextAt:now+spread(double(attempts,RECORD_MAX),random)}};
+  return {state:'unconfirmed',code:'UPLOAD_ATTEMPT_UNCONFIRMED',retry:{...delivery?.retry,attempts,nextAt:now+spread(double(attempts,RECORD_MAX),random)}};
 }
 
 /** What a failed request says about its record: the delivery to store and whether the whole sender should pause. */
-export function afterFailure(error,sent){
+export function afterFailure(error,sent,now){
   const {status}=error,code=/^[A-Z][A-Z0-9_]{0,79}$/.test(error.message)?error.message:'UPLOAD_FAILED';
   if(!(status>=400))return {delivery:sent,pause:true}; // No answer, or one we cannot read: it may be stored.
   if(status>=500||[408,425,429].includes(status))return {delivery:error.durability==='unconfirmed'?sent:{...sent,code},pause:true};
-  const event=error.readable&&([400,409,413,415,422].includes(status)||code==='USAGE_SIGNATURE_INVALID');
-  if(event||sent.retry.attempts>=ACCOUNT_ATTEMPTS)return {delivery:{state:'rejected',code},pause:!event};
-  return {delivery:{...sent,code},pause:true};
+  const event=error.readable&&([400,409,413,415,422].includes(status)||['USAGE_SIGNATURE_INVALID','USAGE_DEVICE_REVOKED'].includes(code));
+  const refused=(sent.retry.refused??0)+1,refusedAt=Number.isSafeInteger(sent.retry.refusedAt)&&sent.retry.refusedAt<=now?sent.retry.refusedAt:now;
+  if(event||(refused>=ACCOUNT_REFUSALS&&now-refusedAt>=ACCOUNT_GRACE))return {delivery:{state:'rejected',code},pause:!event};
+  return {delivery:{...sent,code,retry:{...sent.retry,refused,refusedAt}},pause:true};
 }
 
 export const paused=(pause,now)=>Boolean(pause)&&Number.isSafeInteger(pause.until)&&!passed(pause.until,now);
