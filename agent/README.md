@@ -1,14 +1,14 @@
-# HanaMesh Agent 0.4.3
+# HanaMesh Agent 0.4.4
 
-## 0.4.3 升级说明 / Release notes
+## 0.4.4 升级说明 / Release notes
 
-请在同一台电脑上一起更新 Claude Code、Codex 和 Antigravity 使用的 HanaMesh 插件。一台电脑上的工具没全部升级前，同名插件仍可能记到别人名下（与 0.4.2 相同，非新问题）。Antigravity 会核对清单中的 GitHub 仓库所有者。无法识别所有者时仍按名称匹配。
+网站报错、断线或没有答复时，使用、安装和算力记录会留在本机，过一会儿自动重发，网站只记一次。旧版停在「未确认」的记录，升级后约半小时内开始补发，积得多的会更久。只补网站补报期内的（目前 30 天）；解绑或换过授权之前的记录不补。
 
-解绑后，主动请求绑定可获取新链接。请在网站重新点击「同意并绑定」。解绑前的记录不会随新授权上传。此版还修正了 Codex 默认目录为软链接时的宿主识别，并调整了缓存写入量的计算以避免重复计入输入。历史记录不重算。
+请照安装说明在同一台电脑上一起更新 Claude Code、Codex 和 Antigravity 使用的 HanaMesh 插件。没更新的版本不会自动重发。
 
-Update HanaMesh in Claude Code, Codex and Antigravity on the same computer. Until every host is updated, a plugin can still be credited to another publisher with the same plugin name, as in 0.4.2. Antigravity checks the GitHub owner when available and falls back to the plugin name otherwise.
+When the website returns an error, the connection drops or no answer arrives, use, install and compute records stay on this computer and are sent again later. The website counts each record once. Records an earlier version left as unconfirmed start going out within about half an hour of updating; a large backlog takes longer. Only records inside the website's backfill window (currently 30 days) are sent, and none from before an unlink or a new consent.
 
-After unlinking, request a new link and approve it on the website. The new consent excludes earlier records. This release also recognizes a symlinked default Codex home and adjusts input accounting to avoid counting cache writes twice. Prior totals stay unchanged.
+Update HanaMesh in Claude Code, Codex and Antigravity on the same computer by following the install guide. Earlier versions do not send records again.
 
 ## 安装和授权
 
@@ -20,7 +20,7 @@ Codex远程插件按宿主的remote_plugin_id识别，任何版本均可归属�
 
 Runtime包来自Node官方固定SHA，这是运行时完整性校验，与插件身份/版本无关。普通服务地址为api.hanamesh.com、market.hanamesh.com；测试与维护环境须完整显式覆盖。新证据/日志/tgz/proof只放HanaMesh docs的证据目录或R2 relay，产品仓库只留SHA和链接。
 
-Agent 0.4.3 supports the same automatic preparation and local-only-before-website-consent behavior to macOS/Linux/Windows arm64/x64. POSIX uses the Perl readiness bridge; Windows uses native PowerShell and an OS file lease, with no Windows Perl dependency. Claude hooks and MCP use official Git Bash on Windows; Codex hooks use commandWindows.
+Agent 0.4.4 supports the same automatic preparation and local-only-before-website-consent behavior to macOS/Linux/Windows arm64/x64. POSIX uses the Perl readiness bridge; Windows uses native PowerShell and an OS file lease, with no Windows Perl dependency. Claude hooks and MCP use official Git Bash on Windows; Codex hooks use commandWindows.
 
 Windows uses built-in Windows PowerShell 5.1 (`powershell.exe`); no PowerShell 7 installation is required. The fixed .NET Framework helper detects the native OS ISA through IsWow64Process2 even when Git Bash or the shell is emulated. Git for Windows is used by the declared Claude hooks and both MCP commands (待追认 as a package prerequisite).
 
