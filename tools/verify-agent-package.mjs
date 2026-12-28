@@ -10,7 +10,7 @@ const plugin=resolve(process.argv[2]??'');
 const expectedCoreVersion=process.argv[3]??'0.3.28';
 assert.ok(process.argv[2],'Usage: node tools/verify-agent-package.mjs <plugin-directory> [expected-core-version]');
 const receipt=JSON.parse(await readFile(join(plugin,'suite-receipt.json'))),sha=b=>createHash('sha256').update(b).digest('hex');
-assert.equal(receipt.components.usage.workingTreeDirty,false);assert.equal(receipt.components.usage.version,'0.5.7');
+assert.equal(receipt.components.usage.workingTreeDirty,false);assert.equal(receipt.components.usage.version,'0.5.8');
 assert.equal(receipt.plugin.version,'0.4.4');assert.equal(receipt.components.core.version,expectedCoreVersion);assert.equal(receipt.runtime.agentProtocolVersion,2);assert.equal(receipt.runtime.bootstrap.platforms.length,6);assert.equal(receipt.payloadSha256,sha(JSON.stringify(receipt.files)));
 for(const file of receipt.files)assert.equal(sha(await readFile(join(plugin,file.path))),file.sha256,file.path);
 const smoke=fileURLToPath(new URL('./agent-compat-smoke.mjs',import.meta.url));
