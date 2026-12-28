@@ -6,11 +6,11 @@ import {createUsageReporter} from '../lib/host/upload.js';
 // These DTOs and exact bytes follow the formally appended C-USAGE v0 §2/3/11,
 // not the historical api-contracts package or a simulated provider algorithm.
 const deviceId='If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk';
-async function fixture(t,{status=503,body={error:{code:'USAGE_STORAGE_UNAVAILABLE',message:'Usage storage is unavailable.',durability:'unconfirmed'}}}={}){
+async function fixture(t,{consent='granted',status=503,body={error:{code:'USAGE_STORAGE_UNAVAILABLE',message:'Usage storage is unavailable.',durability:'unconfirmed'}}}={}){
   t.mock.timers.enable({apis:['setTimeout']});let snapshot={schemaVersion:1,events:[],withdrawal:null,inventory:{last:null}},requests=0;
   const store=new EventStore({get:()=>snapshot,set:async next=>{snapshot=structuredClone(next);}});
   const event=createUsageEvent({deviceId,hanaRef:'@test/app',action:'use',occurredAt:new Date().toISOString(),eventId:eventIdForSeat(deviceId,'fixture','use-1'),nonce:'event_nonce_0001',signature:Buffer.alloc(64).toString('base64url'),source:'seat',sourcePlugin:'fixture',evidenceRef:'use-1'});await store.put(event);
-  const core={getConsent:()=> 'granted',getDeviceId:()=>deviceId,getServerOrigin:()=> 'https://fixture.invalid',signRequest:async()=>({'x-hm-device-id':deviceId,'x-hm-timestamp':String(Date.now()),'x-hm-nonce':'fixture-new-request-nonce','x-hm-signature':'fixture-request-signature'})};
+  const core={getConsent:()=>consent,getDeviceId:()=>deviceId,getServerOrigin:()=> 'https://fixture.invalid',signRequest:async()=>({'x-hm-device-id':deviceId,'x-hm-timestamp':String(Date.now()),'x-hm-nonce':'fixture-new-request-nonce','x-hm-signature':'fixture-request-signature'})};
   const reporter=createUsageReporter({store,link:{get:()=>core},uploadIntervalMs:60000,uploadBatchSize:200,fetchImpl:async(url,options)=>{const policy=sharedSettingsResponse(url,options);if(policy)return policy;requests++;return new Response(JSON.stringify(body),{status});}});
   return {store,reporter,requests:()=>requests};
 }
@@ -32,5 +32,5 @@ test('USAGE02-S5 final DELETE count must be a number; null is not a successful z
   const f=await fixture(t,{status:200,body:{deletedEvents:null}});try{assert.equal(await f.reporter.withdraw(),'backoff');assert.equal(f.store.getSnapshot().withdrawal.deletedEvents,null);assert.equal(f.store.getSnapshot().withdrawal.state,'pending');}finally{f.reporter.stop();}
 });
 test('USAGE02-S6 unknown DELETE COMMIT is not successful deletion and is asked for again',async t=>{
-  const f=await fixture(t);try{assert.equal(await f.reporter.withdraw(),'backoff');assert.equal(f.store.getSnapshot().withdrawal.state,'unconfirmed');assert.equal(f.store.getSnapshot().withdrawal.deletedEvents,null);const count=f.requests();t.mock.timers.tick(60000);await f.reporter.drain();assert.equal(f.requests(),count+1);}finally{f.reporter.stop();}
+  const f=await fixture(t,{consent:'withheld'});try{assert.equal(await f.reporter.withdraw(),'backoff');assert.equal(f.store.getSnapshot().withdrawal.state,'unconfirmed');assert.equal(f.store.getSnapshot().withdrawal.deletedEvents,null);const count=f.requests();t.mock.timers.tick(60000);await f.reporter.drain();assert.equal(f.requests(),count+1);}finally{f.reporter.stop();}
 });

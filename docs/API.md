@@ -71,7 +71,7 @@ O1 当前用计数返回 `accepted` / `duplicates`，没有逐条成功 id；客
 
 1. `onConsentChange('withheld')` 停止普通上报。
 2. 一次本地 `global.set` 先清空所有事件并写入 pending 撤回记录。
-3. 若 origin 存在，发送签名的 `DELETE /v1/usage/me/devices/:deviceId/events`；失败或结果不明只在“本地已空”的安全侧重试，DSH 重新打开后接着重试，成功后状态为 sent 且不再发送。
+3. 若 origin 存在，发送签名的 `DELETE /v1/usage/me/devices/:deviceId/events`；失败或结果不明只在“本地已空”的安全侧重试，DSH 重新打开后接着重试，成功后状态为 sent 且不再发送。重试前和签名后各看一次：用户已重新同意或插件已关闭就不再发。
 4. origin 为 null 时只清本地，状态为 offline。
 5. 后续 `granted` 清除当前撤回状态并重新启动上报。
 

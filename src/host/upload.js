@@ -22,7 +22,7 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
   let state=/** @type {'idle'|'uploading'|'backoff'|'offline'|'stopped'} */('stopped');
   const confirmed=new Set(),unconfirmed=new Map();
   let sharedSettings=/** @type {import('./contracts.js').SharedUsageSettings|null} */(null),settingsOrigin=/** @type {string|null} */(null),settingsAt=0;
-  let lastUploadAt=/** @type {string|null} */(null),nextAttemptAt=/** @type {string|null} */(null),lastError=/** @type {string|null} */(null),failures=0,active=false;
+  let lastUploadAt=/** @type {string|null} */(null),nextAttemptAt=/** @type {string|null} */(null),lastError=/** @type {string|null} */(null),failures=0,active=false,closed=false;
   let tail=Promise.resolve();
   // Records that may already be stored: the server did not know, or this process ended before the answer. They are only
   // shown as such. They are sent again under their own id and signature, and the server stores an id once.
@@ -37,9 +37,9 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
   const iso=()=>new Date(now()).toISOString();
   const clearTimer=()=>{if(timer!==null){clearTimeout(timer);timer=null;}};
   /** @param {number} delay */
-  const schedule=delay=>{clearTimer();if(!active)return;timer=setTimeout(()=>{void runOnce().finally(()=>{if(active&&state!=='backoff'&&sharedSettings)schedule(sharedSettings.uploadIntervalMs);});},delay);timer.unref?.();};
+  const schedule=delay=>{clearTimer();if(!active||closed)return;timer=setTimeout(()=>{void runOnce().finally(()=>{if(active&&state!=='backoff'&&sharedSettings)schedule(sharedSettings.uploadIntervalMs);});},delay);timer.unref?.();};
   /** @param {number} delay */
-  const scheduleWithdrawal=delay=>{clearTimer();timer=setTimeout(()=>{retryWithdrawal().catch(()=>{if(store.getSnapshot().withdrawal!==null)backoff(true);});},delay);timer.unref?.();};
+  const scheduleWithdrawal=delay=>{clearTimer();if(closed)return;timer=setTimeout(()=>{retryWithdrawal().catch(withdrawalNotSaved);},delay);timer.unref?.();};
   /** @param {boolean} [withdrawal] */
   const backoff=(withdrawal=false)=>{failures++;const delay=Math.min(15,2**Math.max(0,failures-1))*60000;state='backoff';nextAttemptAt=new Date(now()+delay).toISOString();if(withdrawal)scheduleWithdrawal(delay);else schedule(delay);};
   const counts=()=>{
@@ -60,6 +60,8 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
     state='idle';schedule(5000);
   }
   function stop(){active=false;clearTimer();state='stopped';nextAttemptAt=null;}
+  /** For good: another mount may have started, and the user may have consented again there. A request under way cannot plan another one. */
+  function close(){closed=true;stop();}
   /** @param {string} code @param {string[]} ids @param {boolean} [unknown] the server may have stored them: the marker stays */
   async function fail(code,ids,unknown=false){
     if(unknown)ids.forEach(id=>unconfirmed.set(id,code));
@@ -68,6 +70,8 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
   }
   /** Tried again later. Every request is preceded by a local write, so nothing is sent while writing fails. */
   function persistenceFailure(){lastError='UPLOAD_STATE_PERSIST_FAILED';backoff();return /** @type {const} */('backoff');}
+  /** The answer to a deletion could not be saved. Consent given meanwhile has cleared the withdrawal: then nothing is left to ask. */
+  function withdrawalNotSaved(){if(store.getSnapshot().withdrawal!==null){lastError='UPLOAD_STATE_PERSIST_FAILED';backoff(true);}return /** @type {const} */('backoff');}
   /** Shared server policy is authoritative; a failed fetch is visible, with no local interval fallback.
    * @param {string} origin */
   async function refreshSettings(origin){
@@ -93,6 +97,8 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
     const core=link.get();if(core===null){state='stopped';return /** @type {const} */('stopped');}
     if(core.getConsent()!=='granted'){state='stopped';return /** @type {const} */('withheld');}
     const origin=core.getServerOrigin();if(origin===null){state='offline';return /** @type {const} */('offline');}
+    // Consent is back: a withdrawal left from before must not pass for the next one.
+    try{await store.clearWithdrawal();}catch{return persistenceFailure();}
     /** @param {import('../core/index.js').UsageEvent[]} events */
     const legacyBatch=events=>events.filter(event=>event.upload.state==='pending'&&event.action!=='compute')
       .slice(0,uploadBatchSize).filter(event=>event.signature!==null);
@@ -195,13 +201,16 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
       return {unknown:response.status===503&&code==='USAGE_STORAGE_UNAVAILABLE'&&body.error.durability==='unconfirmed',code:typeof code==='string'&&/^[A-Z][A-Z0-9_]{0,79}$/.test(code)?code:null};}
     catch{return {unknown:false,code:null};}
   }
-  /** @param {string} deviceId */
-  async function requestWithdrawal(deviceId){
+  /** The deletion takes everything the website has of this device, so a later attempt must not run into new consent.
+   * The first attempt always goes out: uploads start again only after it. */
+  const superseded=()=>closed||link.get()?.getConsent()==='granted';
+  /** @param {string} deviceId @param {boolean} first */
+  async function requestWithdrawal(deviceId,first){
     const core=link.get();if(core===null)return {state:/** @type {const} */('offline'),deletedEvents:null,lastError:'CORE_UNAVAILABLE'};
     const origin=core.getServerOrigin();if(origin===null)return {state:/** @type {const} */('offline'),deletedEvents:null,lastError:null};
     const path=`/v1/usage/me/devices/${encodeURIComponent(deviceId)}/events`,url=new URL(path,origin);
     try{
-      const signed=await core.signRequest({method:'DELETE',path,body:null});const response=await fetchImpl(url,{method:'DELETE',headers:{...signed,origin},signal:AbortSignal.timeout(requestTimeoutMs)});
+      const signed=await core.signRequest({method:'DELETE',path,body:null});if(!first&&superseded())return null;const response=await fetchImpl(url,{method:'DELETE',headers:{...signed,origin},signal:AbortSignal.timeout(requestTimeoutMs)});
       if(response.status<200||response.status>=300){
         if(await unknownCommit(response))return {state:/** @type {const} */('unconfirmed'),deletedEvents:null,lastError:'USAGE_STORAGE_UNAVAILABLE'};
         throw new UsageError('WITHDRAW_UNAVAILABLE');
@@ -210,24 +219,26 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
       return {state:/** @type {const} */('sent'),deletedEvents:Number(body.deletedEvents),lastError:null};
     }catch{return {state:/** @type {const} */('pending'),deletedEvents:null,lastError:'WITHDRAW_UNAVAILABLE'};}
   }
-  async function retryWithdrawalRaw(){
+  async function retryWithdrawalRaw(first=false){
     const withdrawal=store.getSnapshot().withdrawal;if(withdrawal===null)return /** @type {const} */('idle');
     if(withdrawal.state==='sent')return /** @type {const} */('sent');
-    const result=await requestWithdrawal(withdrawal.deviceId);await store.markWithdrawal(result);
+    if(!first&&superseded())return /** @type {const} */('idle');
+    const result=await requestWithdrawal(withdrawal.deviceId,first);if(result===null)return /** @type {const} */('idle');
+    await store.markWithdrawal(result);
     if(result.state==='sent'){clearTimer();state='stopped';lastError=null;return /** @type {const} */('sent');}
     if(result.state==='offline'){clearTimer();state='offline';lastError=result.lastError;return /** @type {const} */('offline');}
     lastError=result.lastError;backoff(true);return /** @type {const} */('backoff');
   }
-  function retryWithdrawal(){const run=tail.then(retryWithdrawalRaw);tail=run.then(()=>{},()=>{});return run;}
+  function retryWithdrawal(first=false){const run=tail.then(()=>retryWithdrawalRaw(first));tail=run.then(()=>{},()=>{});return run;}
   /** @param {string} [changedAt] @param {string|null} [deviceIdOverride] */
   async function withdraw(changedAt=iso(),deviceIdOverride=null){
     stop();await tail;const current=store.getSnapshot().withdrawal;if(current?.state==='sent')return /** @type {const} */('sent');if(current?.state==='offline')return /** @type {const} */('offline');
     const core=link.get();const deviceId=deviceIdOverride??core?.getDeviceId();if(!deviceId){state='offline';return /** @type {const} */('offline');}
     if(current===null)await store.withdrawLocal(changedAt,deviceId);
     confirmed.clear();unconfirmed.clear();
-    return await retryWithdrawal();
+    try{return await retryWithdrawal(true);}catch{return withdrawalNotSaved();}
   }
-  async function grant(){await store.clearWithdrawal();start();}
+  async function grant(){try{await store.clearWithdrawal();}finally{start();}}
   /** Read-only: this device's own server records through the public device-signed route. Never mutates local state.
    * @returns {Promise<import('./contracts.js').RemoteSnapshot>} */
   async function readRemote(){
@@ -267,5 +278,5 @@ export function createUsageReporter({store,link,uploadIntervalMs,uploadBatchSize
   }
   /** @param {import('../core/index.js').UsageEvent} event @returns {import('./contracts.js').CollectionObservation['events'][number]} */
   function delivery(event){return {eventId:event.eventId,delivery:unconfirmed.has(event.eventId)?'unconfirmed':event.upload.state==='rejected'?'rejected':confirmed.has(event.eventId)?'confirmed':['sent','duplicate'].includes(event.upload.state)?'unconfirmed':'pending',code:unconfirmed.get(event.eventId)??event.upload.code};}
-  return {start,stop,runOnce,withdraw,retryWithdrawal,grant,readRemote,delivery,drain:()=>tail,health:()=>{pruneObservations();return {state,...counts(),lastUploadAt,nextAttemptAt,lastError,uploadIntervalMs:sharedSettings?.uploadIntervalMs ?? null,settings:sharedSettings};}};
+  return {start,stop,close,runOnce,withdraw,retryWithdrawal:()=>retryWithdrawal(),grant,readRemote,delivery,drain:()=>tail,health:()=>{pruneObservations();return {state,...counts(),lastUploadAt,nextAttemptAt,lastError,uploadIntervalMs:sharedSettings?.uploadIntervalMs ?? null,settings:sharedSettings};}};
 }
